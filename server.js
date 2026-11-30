@@ -45,6 +45,9 @@ const DB = path.join(STORE, "products.json");
 const SEED = path.join(DATA, "seed.json");
 
 fs.mkdirSync(UPLOADS, { recursive: true });
+// Small copies of the photos for cards and product pages (lib/pics.js); the originals stay as sent.
+const pics = require("./lib/pics").create(UPLOADS, path.join(STORE, "pics"));
+const PIC_WIDTHS = require("./lib/pics").WIDTHS;
 wa.setAlertsFile(path.join(STORE, "wa-alerts.json")); // alerts held while the owner is outside WhatsApp's 24 h window
 wa.setSeenFile(path.join(STORE, "wa-seen.json")); // message ids already handled, so Meta's retries after a restart do nothing
 // Seed items store "hoursAgo" so the demo always looks freshly stocked.
@@ -158,6 +161,10 @@ const forCustomers = (p) => {
   for (const k of PRIVATE_FIELDS) delete c[k];
   delete c.sizePrices;
   delete c.sizeStock; // each option carries its own count
+  // Changes when any of the item's photos is replaced, so browsers can keep photos for a year
+  // and still pick up a new one at once (the photo's address carries this).
+  const pv = [c.image, ...(c.images || [])].map(pics.versionOf).filter(Boolean).sort().pop();
+  if (pv) c.pv = pv;
   return c;
 };
 const publicProducts = () => load().filter(isPublic).map(forCustomers);
@@ -2846,7 +2853,19 @@ async function handle(req, res) {
         return send(res, 200, invoicePage(d.doc, SHOP, { thermal: url.searchParams.get("size") === "80", owner: url.searchParams.has("o"), title: d.title, labels: d.labels }), "text/html; charset=utf-8");
       }
       if (p.startsWith("/seed-photos/")) return serveFile(res, SEED_PHOTOS, p.slice("/seed-photos/".length));
-      if (p.startsWith("/uploads/")) return serveFile(res, UPLOADS, p.slice("/uploads/".length), "public, max-age=3600"); // an hour: a replaced photo keeps its name
+      // A photo asked for with its version (?v=) can be kept for a year: a replaced photo gets a new version.
+      // Without one it is kept an hour, because a replaced photo keeps its name.
+      const keepPhoto = url.searchParams.get("v") ? "public, max-age=31536000, immutable" : "public, max-age=3600";
+      if (p.startsWith("/uploads/")) return serveFile(res, UPLOADS, p.slice("/uploads/".length), keepPhoto);
+      const pic = /^\/pic\/(\d+)\/([^/]+)$/.exec(p);
+      if (pic && (req.method === "GET" || req.method === "HEAD")) { // a small copy; if one can't be made, the photo as sent
+        if (!PIC_WIDTHS.includes(Number(pic[1]))) return send(res, 404, "Not found", "text/plain");
+        const fmt = /image\/webp/.test(String(req.headers.accept || "")) ? "webp" : "jpg";
+        const file = await pics.make(pic[2], Number(pic[1]), fmt);
+        res.setHeader("Vary", "Accept");
+        if (file) return serveFile(res, path.dirname(file), path.basename(file), keepPhoto);
+        return serveFile(res, UPLOADS, pic[2], "public, max-age=3600");
+      }
       if (p === "/config.js") return sendConfig(res);
       if (p === "/newtab.js") return serveFile(res, path.join(ROOT, "lib"), "newtab.js");
       if (p === "/track.js") return serveFile(res, path.join(ROOT, "lib"), "track.js");
@@ -2977,6 +2996,8 @@ async function shutdown() {
 process.on("SIGTERM", shutdown);
 
 server.listen(PORT, () => {
+    // Small copies of every photo on the shop, made quietly after start so no visitor waits for one.
+    setTimeout(() => { pics.sweep(); pics.warm(load().filter(isPublic).flatMap((x) => [x.image, ...(x.images || [])]).filter(Boolean)).then((n) => console.log(`Small photos: ${pics.ready ? `${n} ready` : "OFF (sharp not installed), sending photos as uploaded"}`)); }, 5e3);
     console.log(`Vibe X demo: http://localhost:${PORT}/demo  (shop only: http://localhost:${PORT}/)`);
     console.log(aiEnabled() ? `Photo reading: ON (${MODEL})` : "Photo reading: OFF (no ANTHROPIC_API_KEY in .env), using keyword rules");
     console.log(wa.enabled() ? `WhatsApp: ON (owner ${wa.owners().map((n) => n.slice(0, 4) + "…").join(", ")})` : "WhatsApp: OFF (set WA_TOKEN, WA_PHONE_ID, WA_APP_SECRET, WA_VERIFY_TOKEN, OWNER_WHATSAPP)");

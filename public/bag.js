@@ -119,7 +119,7 @@ window.VXBag = (() => {
       bar.addEventListener("pointerenter", () => clearTimeout(barTimer));
       bar.addEventListener("pointerleave", () => { barTimer = setTimeout(hideBar, 4000); });
     }
-    const n = count(), pic = p.image ? `<img src="${esc(p.image)}" alt="">` : "";
+    const n = count(), pic = p.image ? `<img src="${esc(window.VXPic(p.image, 320, p.pv))}" alt="">` : "";
     bar.innerHTML = `<button type="button" class="vx-addbar-txt" data-bar-bag><span class="vx-addbar-pic">${pic}</span><span><b>✓ ${had ? "Already in your bag" : "Added to bag"}</b><small>${esc(p.name)}${p.chosenSize ? ` · ${esc(p.chosenSize)}` : ""} · ${n} in bag</small></span></button>
       <button type="button" class="vx-addbar-go" data-checkout>Checkout<span data-bar-total></span></button>
       <button type="button" class="vx-addbar-x" data-bar-x aria-label="Close">×</button>`;
@@ -161,7 +161,7 @@ window.VXBag = (() => {
   function lineRow(l, problem) {
     const { esc, rupees, hash } = O();
     const p = products().find((x) => x.id === (l.productId || l.id)) || { id: l.productId || l.id, name: l.productName || "Piece" };
-    const pic = (l.image || p.image) ? `<img src="${esc(l.image || p.image)}" alt="">` : window.productArt?.(p, hash(p.id)) || "";
+    const pic = (l.image || p.image) ? `<img src="${esc(window.VXPic(l.image || p.image, 320, p.pv))}" alt="">` : window.productArt?.(p, hash(p.id)) || "";
     return `<li class="vx-line${problem ? " is-off" : ""}"><a class="vx-thumb" href="/p/${encodeURIComponent(p.id)}">${pic}</a>
       <div class="vx-line-txt"><b>${esc(l.productName || p.name)}</b><span class="mono">${l.size ? `${esc(l.size)} · ` : ""}${l.price ? rupees(l.price * (l.qty || 1)) : ""}${l.qty > 1 ? ` · ${l.qty} pcs` : ""}</span>${problem ? `<em>${esc(problem.text)}</em>` : ""}</div>
       <button type="button" class="vx-rm" data-rm="${esc(p.id)}" data-size="${esc(l.size || "")}" aria-label="Remove ${esc(l.productName || p.name)}">Remove</button></li>`;

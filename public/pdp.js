@@ -33,8 +33,11 @@
 
   const offPct = (p) => (p.mrp && p.price && p.mrp > p.price ? Math.round((1 - p.price / p.mrp) * 100) : 0);
 
-  function media(p, extra = "") {
-    const pic = p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}">` : window.productArt(p, hash(p.id));
+  // big: the page's own photo (sharp on any screen); otherwise a card.
+  const BIG = "(max-width: 820px) 100vw, 55vw";
+  const sized = (p, u) => /^\/uploads\//.test(u) ? ` srcset="${esc(window.VXPic(u, 800, p.pv))} 800w, ${esc(window.VXPic(u, 1600, p.pv))} 1600w" sizes="${BIG}"` : "";
+  function media(p, extra = "", big = false) {
+    const pic = p.image ? `<img src="${esc(window.VXPic(p.image, 800, p.pv))}"${big ? sized(p, p.image) : ""} data-u="${esc(p.image)}" alt="${esc(p.name)}">` : window.productArt(p, hash(p.id));
     return `<div class="media ${p.image ? "" : "art-bg"}">${pic}<span class="lot">${lot(p)}</span>${extra}
       ${p.status === "sold" ? `<div class="sold-stamp"><span>SOLD</span></div>` : ""}
       ${p.status === "hold" ? `<div class="sold-stamp hold-stamp"><span>ON HOLD</span></div>` : ""}</div>`;
@@ -46,10 +49,10 @@
   const photosOf = (p) => [p.image, ...(p.images || [])].filter((u) => u && !broken.has(u));
   function gallery(p) {
     const list = photosOf(p), n = list.length;
-    if (n < 2) return media({ ...p, image: list[0] || null });
+    if (n < 2) return media({ ...p, image: list[0] || null }, "", true);
     if (shot >= n) shot = 0;
     return `<div class="media pdp-gal" role="region" aria-roledescription="carousel" aria-label="Photos of ${esc(p.name)}">
-        <div class="pdp-track" style="transform:translateX(${-shot * 100}%)">${list.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)}, photo ${i + 1} of ${n}" width="800" height="1000" decoding="async" draggable="false"${Math.abs(i - shot) <= 1 ? "" : ` loading="lazy"`}>`).join("")}</div>
+        <div class="pdp-track" style="transform:translateX(${-shot * 100}%)">${list.map((u, i) => `<img src="${esc(window.VXPic(u, 800, p.pv))}"${sized(p, u)} data-u="${esc(u)}" alt="${esc(p.name)}, photo ${i + 1} of ${n}" width="800" height="1000" decoding="async" draggable="false"${Math.abs(i - shot) <= 1 ? "" : ` loading="lazy"`}>`).join("")}</div>
         <span class="lot">${lot(p)}</span>
         ${p.status === "sold" ? `<div class="sold-stamp"><span>SOLD</span></div>` : ""}
         ${p.status === "hold" ? `<div class="sold-stamp hold-stamp"><span>ON HOLD</span></div>` : ""}
@@ -57,7 +60,7 @@
         <span class="pdp-count" aria-live="polite">${shot + 1}/${n}</span>
         <span class="pdp-dots" aria-hidden="true">${list.map((_, i) => `<i class="${i === shot ? "on" : ""}"></i>`).join("")}</span>
       </div>
-      <div class="pdp-thumbs" role="group" aria-label="More photos of ${esc(p.name)}">${list.map((u, i) => `<button type="button" data-shot="${i}" class="${i === shot ? "on" : ""}" aria-label="Photo ${i + 1} of ${n}" aria-pressed="${i === shot}"><img src="${esc(u)}" alt="" width="64" height="64" loading="lazy" decoding="async"></button>`).join("")}</div>`;
+      <div class="pdp-thumbs" role="group" aria-label="More photos of ${esc(p.name)}">${list.map((u, i) => `<button type="button" data-shot="${i}" class="${i === shot ? "on" : ""}" aria-label="Photo ${i + 1} of ${n}" aria-pressed="${i === shot}"><img src="${esc(window.VXPic(u, 320, p.pv))}" alt="" width="64" height="64" loading="lazy" decoding="async"></button>`).join("")}</div>`;
   }
   // Shows photo i without redrawing the page.
   function go(i, glide = true) {
@@ -199,7 +202,7 @@
     }
     const left = (o) => (o.left === 0 ? "Sold out" : o.left === 1 ? "Last one" : o.left <= 3 ? `${o.left} left` : multiPrice(p) ? "" : "In stock");
     const help = waLink(`Hi Vibe X, what are the chest and length measurements of ${p.name}? (${lot(p)})`);
-    const pic = p.image ? `<img src="${esc(p.image)}" alt="">` : window.productArt(p, hash(p.id));
+    const pic = p.image ? `<img src="${esc(window.VXPic(p.image, 320, p.pv))}" alt="">` : window.productArt(p, hash(p.id));
     sheet.innerHTML = `<div class="co">
       <button type="button" class="ask-x" data-close aria-label="Close">×</button>
       <div class="ask-item"><div class="ask-thumb ${p.image ? "" : "art-bg"}">${pic}</div>
@@ -326,7 +329,7 @@
     box.className = `pdp-zoom ${mouse ? "by-mouse" : "by-touch"}`;
     box.innerHTML = `<div class="pdp-zpanel">
       <div class="pdp-zstage"><img alt="" draggable="false"></div>
-      ${n > 1 ? `<div class="pdp-zthumbs">${list.map((u, i) => `<button type="button" data-zshot="${i}" aria-label="Photo ${i + 1} of ${n}"><img src="${esc(u)}" alt="" loading="lazy" decoding="async"></button>`).join("")}</div>
+      ${n > 1 ? `<div class="pdp-zthumbs">${list.map((u, i) => `<button type="button" data-zshot="${i}" aria-label="Photo ${i + 1} of ${n}"><img src="${esc(window.VXPic(u, 320, p.pv))}" alt="" loading="lazy" decoding="async"></button>`).join("")}</div>
       <button type="button" class="pdp-zbtn pdp-zstep prev" data-z="-1" aria-label="Previous photo">‹</button><button type="button" class="pdp-zbtn pdp-zstep next" data-z="1" aria-label="Next photo">›</button>` : ""}
       <button type="button" class="pdp-zbtn pdp-zclose" aria-label="Close photo">×</button>
       <div class="pdp-zfoot"><p class="pdp-zname"><b>${esc(p.name)}</b><span>${esc(root.querySelector(".pdp-price b")?.textContent || "")}</span></p>${buy ? `<button type="button" class="pdp-zadd">Let me have it</button>` : ""}</div>
@@ -342,7 +345,7 @@
     const show = (i) => {
       at = ((i % n) + n) % n;
       zoomTo(false);
-      img.src = list[at]; img.alt = `${p.name}, photo ${at + 1} of ${n}`;
+      img.src = window.VXFull(list[at], p.pv); img.alt = `${p.name}, photo ${at + 1} of ${n}`;
       box.querySelectorAll("[data-zshot]").forEach((b, k) => { b.classList.toggle("on", k === at); b.setAttribute("aria-pressed", String(k === at)); if (k === at) b.scrollIntoView?.({ block: "nearest", inline: "nearest" }); });
     };
     show(at);
@@ -437,7 +440,7 @@
   root.addEventListener("error", (e) => {
     const img = e.target;
     if (!(img instanceof HTMLImageElement) || !img.closest(".pdp-media")) return;
-    const u = img.getAttribute("src");
+    const u = img.dataset.u || img.getAttribute("src");
     const p = products.find((x) => x.id === id);
     if (!u || broken.has(u) || !p || !photosOf(p).includes(u)) return;
     broken.add(u);

@@ -2,6 +2,7 @@
 node_modules/
 data/products.json
 data/uploads/
+data/pics/
 data/inbox.json
 data/orders.json
 data/pending.json

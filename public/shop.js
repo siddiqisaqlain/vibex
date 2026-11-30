@@ -197,7 +197,7 @@
   }
   function pic(p, eager) {
     return p.image
-      ? `<img src="${esc(p.image)}" alt="${esc(p.name)}" loading="${eager ? "eager" : "lazy"}" decoding="async">`
+      ? `<img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" loading="${eager ? "eager" : "lazy"}" decoding="async">`
       : window.productArt(p, hash(p.id));
   }
   const manyPrices = (p) => new Set((p.options || []).map((o) => o.price)).size > 1;
@@ -234,7 +234,7 @@
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 3);
     box.hidden = !list.length;
     box.innerHTML = list.length ? `<span>Just posted</span>` + list.map((p) => `
-      <a class="hl-post" href="${pdp(p)}"><img src="${esc(p.image)}" alt="" loading="lazy" decoding="async">
+      <a class="hl-post" href="${pdp(p)}"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="" loading="lazy" decoding="async">
         <span><b>${esc(p.name)}</b><em>${esc(agoAt(p.createdAt))}</em></span>
         <i>${p.price ? `${manyPrices(p) ? "From " : ""}${rupees(p.price)}` : ""}</i></a>`).join("") : "";
   }
@@ -297,7 +297,7 @@
         ${many ? `<div class="drop-bars">${list.map((p, i) => `<button type="button" data-drop="${i}" aria-label="Piece ${i + 1} of ${list.length}"><i></i></button>`).join("")}</div>` : ""}</div>
       <div class="drop-stage">${list.map((p, i) => `
         <a class="drop-card" href="${pdp(p)}" data-i="${i}">
-          <span class="drop-pic"><img ${i === dropAt ? "src" : "data-src"}="${esc(p.image)}" alt="${esc(p.name)}" decoding="async"${i === dropAt ? ` fetchpriority="high"` : ""}>${hasOffer(p) ? `<span class="drop-off">${offPct(p)}% off</span>` : ""}</span>
+          <span class="drop-pic"><img ${i === dropAt ? "src" : "data-src"}="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" decoding="async"${i === dropAt ? ` fetchpriority="high"` : ""}>${hasOffer(p) ? `<span class="drop-off">${offPct(p)}% off</span>` : ""}</span>
           <span class="drop-info">
             <span class="drop-brand">${esc(p.brand && p.brand !== p.name ? p.brand : p.category)}${low(p) ? `<i>${low(p)}</i>` : ""}</span>
             <b class="drop-name">${esc(p.name)}</b>
@@ -387,7 +387,7 @@
     const many = list.length > 1;
     track.innerHTML = list.map((p, i) => `
       <a class="feat-slide" href="${pdp(p)}" aria-label="${esc(p.name)}, ${i + 1} of ${list.length}"${window.VXPhotos.alt(p)}>
-        <span class="feat-pic"><img src="${esc(p.image)}" alt="" loading="lazy" decoding="async">${hasOffer(p) ? `<span class="feat-off">${offBadge(p)}</span>` : ""}${window.VXPhotos.badge(p)}</span>
+        <span class="feat-pic"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="" loading="lazy" decoding="async">${hasOffer(p) ? `<span class="feat-off">${offBadge(p)}</span>` : ""}${window.VXPhotos.badge(p)}</span>
         <span class="feat-cap"><span>${esc(p.brand && p.brand !== p.name ? p.brand : p.category)}</span><b>${esc(p.name)}</b><em>${p.price ? `${manyPrices(p) ? "From " : ""}${rupees(p.price)}` : "Price on request"}${wasPrice(p)}</em></span>
       </a>`).join("");
     $("feat-prev").hidden = $("feat-next").hidden = !many;
@@ -435,11 +435,11 @@
     const list = products.filter((p) => p.image && p.status === "available").sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 7);
     $("looks-sec").hidden = list.length < 4;
     if (list.length < 4) return;
-    const tile = (p, big) => `<a class="look${big ? " big" : ""}" href="${pdp(p)}"${window.VXPhotos.alt(p)}><img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" decoding="async">${window.VXPhotos.badge(p)}
+    const tile = (p, big) => `<a class="look${big ? " big" : ""}" href="${pdp(p)}"${window.VXPhotos.alt(p)}><img src="${esc(window.VXPic(p.image, 800, p.pv))}"${big ? ` srcset="${esc(window.VXPic(p.image, 800, p.pv))} 800w, ${esc(window.VXPic(p.image, 1600, p.pv))} 1600w" sizes="(max-width: 820px) 92vw, 40vw"` : ""} alt="${esc(p.name)}" loading="lazy" decoding="async">${window.VXPhotos.badge(p)}
       <span><b>${esc(p.name)}</b>${p.price ? rupees(p.price) : ""}</span></a>`;
     $("looks").innerHTML = tile(list[0], true) + `<div class="looks-small">${list.slice(1).map((p) => tile(p)).join("")}</div>`;
     // store photo: four pieces from the rack
-    $("store-pic").innerHTML = list.slice(0, 4).map((p) => `<a href="${pdp(p)}"><img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy"></a>`).join("") + `<span>Khanyaar, Srinagar</span>`;
+    $("store-pic").innerHTML = list.slice(0, 4).map((p) => `<a href="${pdp(p)}"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" loading="lazy"></a>`).join("") + `<span>Khanyaar, Srinagar</span>`;
   }
 
   // ---- the rack ----

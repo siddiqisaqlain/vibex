@@ -139,7 +139,7 @@ async function browser({ width, height, mobile }, port) {
   return { js, until, go, tap, swipe, key, shot, spot, close, errors, cdp, size, on: (n, f) => events.set(n, f) };
 }
 // The photo actually showing in the gallery, found the way a finger would find it.
-const showing = `(()=>{const g=document.querySelector('.pdp-gal');if(!g)return null;if(g.getBoundingClientRect().top<0||g.getBoundingClientRect().bottom>innerHeight)g.scrollIntoView({block:'center',behavior:'instant'});const r=g.getBoundingClientRect(),t=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return t&&t.tagName==='IMG'?t.getAttribute('src'):(t&&t.className)})()`;
+const showing = `(()=>{const g=document.querySelector('.pdp-gal');if(!g)return null;if(g.getBoundingClientRect().top<0||g.getBoundingClientRect().bottom>innerHeight)g.scrollIntoView({block:'center',behavior:'instant'});const r=g.getBoundingClientRect(),t=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return t&&t.tagName==='IMG'?(t.dataset.u||t.getAttribute('src')):(t&&t.className)})()`; // data-u: the photo's own address (src is a small copy of it)
 const homeReady = `!!document.querySelector('.card[data-id=gal1]')`;
 
 let d, m;
@@ -251,7 +251,7 @@ try {
   ok(await m.until(`Math.abs(visualViewport.scale-1)<0.01`), "phone: (zoomed back out for the next checks)");
   await m.tap(".pdp-gal", false);
   ok(await m.until(`!!document.querySelector('dialog.pdp-zoom[open]')`), "phone: tapping the photo opens it full screen");
-  const zsrc = `document.querySelector('.pdp-zstage img').getAttribute('src')`, zimg = `document.querySelector('.pdp-zstage img')`;
+  const zsrc = `document.querySelector('.pdp-zstage img').getAttribute('src').split('?')[0]`, zimg = `document.querySelector('.pdp-zstage img')`;
   ok(await m.js(zsrc) === g4[2] && await m.js(`document.querySelector('.pdp-zthumbs button:nth-child(3)').classList.contains('on')`), "phone: the viewer opens on the same photo, its small photo marked");
   ok(await m.js(`(()=>{const r=document.querySelector('.pdp-zpanel').getBoundingClientRect();return r.width===innerWidth&&getComputedStyle(document.querySelector('.pdp-zpanel')).backgroundColor==='rgb(255, 255, 255)'})()`), "phone: the viewer is a white panel over the page, not a black screen");
   ok(await m.js(`document.querySelector('.pdp-zname').textContent.includes('Gallery Jacket')&&!!document.querySelector('.pdp-zadd')`), "phone: the name, price and Add to bag sit under the photo");
@@ -304,7 +304,7 @@ try {
   ok(c.ok, `desktop: the card's photo is under the mouse (${c.top})`);
   await d.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: c.x - 30, y: c.y - 30 });
   await d.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: c.x, y: c.y });
-  ok(await d.until(`(()=>{const a=document.querySelector('.card[data-id=gal1] .alt-shot');return a&&a.getAttribute('src')===${JSON.stringify(g4[1])}&&a.complete&&getComputedStyle(a).opacity==='1'})()`), "desktop: hovering fades in the second photo");
+  ok(await d.until(`(()=>{const a=document.querySelector('.card[data-id=gal1] .alt-shot');return a&&a.getAttribute('src').split('?')[0]===${JSON.stringify(g4[1].replace('/uploads/', '/pic/800/'))}&&a.complete&&getComputedStyle(a).opacity==='1'})()`), "desktop: hovering fades in the second photo");
   await sleep(400);
   const hb = await d.js(`(()=>{const r=document.querySelector('.card[data-id=gal1]').getBoundingClientRect();return{x:r.left-6+scrollX,y:r.top-6+scrollY,width:r.width+12,height:r.height+12}})()`);
   await d.shot("desktop-hover.png", hb);
@@ -341,7 +341,7 @@ try {
   await d.tap(".pdp-zstep.next", false);
   ok(await d.js(`document.querySelector('.pdp-zthumbs button:nth-child(2)').classList.contains('on')`), "desktop: the › button in the viewer moves on");
   await d.tap(".pdp-zthumbs button:nth-child(4)", false);
-  ok(await d.js(`document.querySelector('.pdp-zstage img').getAttribute('src')`) === g4[3], "desktop: clicking a small photo shows that one");
+  ok(await d.js(`document.querySelector('.pdp-zstage img').getAttribute('src').split('?')[0]`) === g4[3], "desktop: clicking a small photo shows that one");
   await d.key("ArrowRight", 39); await d.key("ArrowRight", 39);
   ok(await d.js(`document.querySelector('.pdp-zthumbs button:nth-child(2)').classList.contains('on')`), "desktop: arrow keys move through photos in the viewer");
   await d.key("Escape", 27);

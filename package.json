@@ -14,6 +14,7 @@
     "@rrweb/record": "2.1.7",
     "qrcode-generator": "^1.4.4",
     "rrweb": "2.1.7",
+    "sharp": "^0.34.5",
     "zod": "^4.6.7"
   }
 }

@@ -65,7 +65,7 @@ window.VXCheckout = (() => {
 
   function itemRow(p) {
     const { esc, rupees, lot, hash } = O();
-    const pic = p.image ? `<img src="${esc(p.image)}" alt="">` : window.productArt(p, hash(p.id));
+    const pic = p.image ? `<img src="${esc(window.VXPic(p.image, 320, p.pv))}" alt="">` : window.productArt(p, hash(p.id));
     return `<div class="ask-item"><div class="ask-thumb ${p.image ? "" : "art-bg"}">${pic}</div>
       <div><span class="brand">${esc(p.brand || p.category)}</span><b>${esc(p.name)}</b><span class="mono">${rupees(p.price)}${p.chosenSize ? ` · ${esc(p.chosenSize)}` : ""} · ${lot(p)}</span></div></div>`;
   }
@@ -79,7 +79,7 @@ window.VXCheckout = (() => {
       return itemRow({ id: l.productId, name: l.productName, image: l.image, price: l.price * (l.qty || 1), chosenSize: l.size, code: (l.lot || "").replace(/^LOT /, ""), brand: "", category: "" });
     }
     return `<ul class="co-lines">${lines.map((l) => {
-      const pic = l.image ? `<img src="${esc(l.image)}" alt="">` : window.productArt?.({ id: l.productId, name: l.productName }, hash(l.productId)) || "";
+      const pic = l.image ? `<img src="${esc(window.VXPic(l.image, 320))}" alt="">` : window.productArt?.({ id: l.productId, name: l.productName }, hash(l.productId)) || "";
       return `<li><span class="co-lthumb">${pic}</span><span class="co-lname">${esc(l.productName)}${l.size ? ` <i>${esc(l.size)}</i>` : ""}</span><b class="mono">${rupees(l.price * (l.qty || 1))}</b>${state.order ? "" : `<button type="button" class="co-lrm" data-co-rm="${esc(l.productId)}" data-rm-size="${esc(l.size || "")}" aria-label="Remove ${esc(l.productName)}">Remove</button>`}</li>`;
     }).join("")}</ul>`;
   }
@@ -110,7 +110,7 @@ window.VXCheckout = (() => {
       : state.coinsBalance > 0 ? `<p class="co-small co-coins">🪙 You have ${state.coinsBalance} coins. You can spend them when Vibe X opens coin offers.</p>` : "";
     // One short screen: what they're buying, how to reach them, how they want it, one button.
     const first = state.lines[0], more = state.lines.length - 1;
-    const pic = first.image ? `<img src="${esc(first.image)}" alt="">` : window.productArt?.({ id: first.productId, name: first.productName }, O().hash(first.productId)) || "";
+    const pic = first.image ? `<img src="${esc(window.VXPic(first.image, 320))}" alt="">` : window.productArt?.({ id: first.productId, name: first.productName }, O().hash(first.productId)) || "";
     // The top of the screen is a small bill: the pieces, then delivery, then coins, then the total.
     // Its last rows are filled in by showFee() below as the choice and the PIN change.
     const billRows = `<p class="co-brow" data-bill-del hidden><span></span><b></b></p><p class="co-brow" data-bill-coins hidden><span>Coins</span><b></b></p><p class="co-brow co-btotal" data-bill-total hidden><span>Total</span><b></b></p>`;

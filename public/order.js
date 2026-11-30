@@ -120,7 +120,7 @@ window.VXOrder = (() => {
     }
     sizesFor = { id: p.id, get: getProduct };
     const left = (o) => (o.left === 0 ? "Sold out" : o.left === 1 ? "Last one" : o.left <= 3 ? `${o.left} left` : multiPrice(p) ? "" : "In stock");
-    const pic = p.image ? `<img src="${esc(p.image)}" alt="">` : window.productArt(p, hash(p.id));
+    const pic = p.image ? `<img src="${esc(window.VXPic(p.image, 320, p.pv))}" alt="">` : window.productArt(p, hash(p.id));
     sizes.innerHTML = `<div class="co">
       <button type="button" class="ask-x" data-close aria-label="Close">×</button>
       <div class="ask-item"><div class="ask-thumb ${p.image ? "" : "art-bg"}">${pic}</div>
@@ -149,7 +149,7 @@ window.VXOrder = (() => {
       document.body.appendChild(dialog);
       dialog.addEventListener("click", (e) => { if (e.target === dialog || e.target.closest("[data-close]")) dialog.close(); });
     }
-    const pic = p.image ? `<img src="${esc(p.image)}" alt="">` : window.productArt(p, hash(p.id));
+    const pic = p.image ? `<img src="${esc(window.VXPic(p.image, 320, p.pv))}" alt="">` : window.productArt(p, hash(p.id));
     const mine = savedDetails();
     dialog.innerHTML = `
       <form class="ask-form" novalidate>

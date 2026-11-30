@@ -15,7 +15,7 @@
     const box = document.getElementById("wdt-pieces");
     for (const p of show.slice(0, 3)) {
       const d = document.createElement("div"); d.className = "wdt-piece";
-      const im = document.createElement("img"); im.src = p.image; im.alt = ""; im.loading = "lazy";
+      const im = document.createElement("img"); im.src = window.VXPic ? window.VXPic(p.image, 800, p.pv) : p.image; im.alt = ""; im.loading = "lazy";
       d.appendChild(im); box.appendChild(d);
     }
     document.getElementById("wdt-count").textContent = `${picked.length} piece${picked.length === 1 ? "" : "s"} inside`;
