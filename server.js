@@ -45,6 +45,9 @@ const DB = path.join(STORE, "products.json");
 const SEED = path.join(DATA, "seed.json");
 
 fs.mkdirSync(UPLOADS, { recursive: true });
+// Small copies of the photos for cards and product pages (lib/pics.js); the originals stay as sent.
+const pics = require("./lib/pics").create(UPLOADS, path.join(STORE, "pics"));
+const PIC_WIDTHS = require("./lib/pics").WIDTHS;
 wa.setAlertsFile(path.join(STORE, "wa-alerts.json")); // alerts held while the owner is outside WhatsApp's 24 h window
 wa.setSeenFile(path.join(STORE, "wa-seen.json")); // message ids already handled, so Meta's retries after a restart do nothing
 // Seed items store "hoursAgo" so the demo always looks freshly stocked.
@@ -158,6 +161,10 @@ const forCustomers = (p) => {
   for (const k of PRIVATE_FIELDS) delete c[k];
   delete c.sizePrices;
   delete c.sizeStock; // each option carries its own count
+  // Changes when any of the item's photos is replaced, so browsers can keep photos for a year
+  // and still pick up a new one at once (the photo's address carries this).
+  const pv = [c.image, ...(c.images || [])].map(pics.versionOf).filter(Boolean).sort().pop();
+  if (pv) c.pv = pv;
   return c;
 };
 const publicProducts = () => load().filter(isPublic).map(forCustomers);
@@ -213,18 +220,31 @@ const TYPES = {
   ".json": "application/json", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
 };
 
+// Sent with every reply: keep the browser on https, don't let it guess a file's type, don't let another
+// site put this one in a frame, and tell other sites only where a visitor came from, not which page.
+const SAFE = { "Strict-Transport-Security": "max-age=31536000", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "strict-origin-when-cross-origin" };
+
 function send(res, status, body, type = "application/json", cache = "no-store") {
   if (res.onSend) { const f = res.onSend; res.onSend = null; f(status, body); } // requestId replies (billingApi)
-  res.writeHead(status, { "Content-Type": type, "Cache-Control": cache });
+  res.writeHead(status, { "Content-Type": type, "Cache-Control": cache, ...SAFE });
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-function serveFile(res, base, rel, cache) {
+// Files carry a tag made from their size and date. The browser keeps its copy and asks "still the same?"
+// (no-cache), and gets a short 304 instead of the whole file again; a new deploy changes the tag at once.
+function serveFile(res, base, rel, cache = "no-cache") {
   const file = path.normalize(path.join(base, rel));
   if (!file.startsWith(base)) return send(res, 403, { error: "forbidden" });
-  fs.readFile(file, (err, buf) => {
-    if (err) return send(res, 404, "Not found", "text/plain");
-    send(res, 200, buf, TYPES[path.extname(file)] || "application/octet-stream", cache);
+  fs.stat(file, (bad, st) => {
+    if (bad || !st.isFile()) return send(res, 404, "Not found", "text/plain");
+    const tag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
+    const has = String(res.req?.headers["if-none-match"] || "").replace(/W\//g, "").split(/\s*,\s*/);
+    if (has.includes(tag)) { res.writeHead(304, { ETag: tag, "Cache-Control": cache, ...SAFE }); return res.end(); }
+    fs.readFile(file, (err, buf) => {
+      if (err) return send(res, 404, "Not found", "text/plain");
+      res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": cache, ETag: tag, ...SAFE });
+      res.end(buf);
+    });
   });
 }
 
@@ -325,6 +345,28 @@ function clientIp(req) {
 
 const recent = new Map(); // ip -> timestamps, a simple flood guard
 const FLOOD_MS = 10 * 60e3;
+// PIN code -> city, for the order form, so the customer need not type the city. Looked up from India's
+// post office list (api.postalpincode.in), kept in memory, and never in the way: no answer in 2.5 s, or
+// too many asks from one place, and the form just leaves the city box for the customer to fill.
+const pinSeen = new Map(), pinAsks = new Map();
+const PIN_LOOKUP = process.env.PIN_LOOKUP === undefined ? "https://api.postalpincode.in/pincode/" : process.env.PIN_LOOKUP;
+async function pinPlace(raw, ip) {
+  const pin = String(raw || "");
+  if (!/^[1-9]\d{5}$/.test(pin)) return {};
+  if (pinSeen.has(pin)) return pinSeen.get(pin);
+  if (!PIN_LOOKUP) return {};
+  const now = Date.now(), a = pinAsks.get(ip);
+  if (a && now - a.t < 60e3) { if (++a.n > 20) return {}; } else { if (pinAsks.size > 5000) pinAsks.clear(); pinAsks.set(ip, { t: now, n: 1 }); }
+  try {
+    const r = await fetch(PIN_LOOKUP + pin, { signal: AbortSignal.timeout(2500) });
+    const po = (await r.json())?.[0]?.PostOffice?.[0];
+    const clean = (s) => String(s || "").replace(/[^\p{L} .&'-]/gu, "").trim().slice(0, 60);
+    const out = po ? { city: clean(po.District), state: clean(po.State) } : {};
+    if (r.ok) { if (pinSeen.size > 20000) pinSeen.clear(); pinSeen.set(pin, out); }
+    return out;
+  } catch { return {}; }
+}
+
 function tooMany(ip) {
   const now = Date.now();
   const list = (recent.get(ip) || []).filter((t) => now - t < FLOOD_MS);
@@ -493,8 +535,12 @@ async function createOrder(req, res) {
   let me = customerOf(req);
   if (!payWindow.isOpen(PAY_WINDOW)) return send(res, 409, { error: payWindow.closedText(PAY_WINDOW) });
   if (tooMany(clientIp(req))) return send(res, 429, { error: "Too many attempts. Please wait a few minutes." });
-  const name = String(b.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const given = String(b.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
   const phone = normalisePhone(b.phone);
+  // The number-only form (checkout.js, arm "b") asks for the name on the pay screen instead. Until then
+  // the order goes by the last four digits, and noName keeps that off bills, greetings and the site.
+  const noName = !given && b.nameLater === true && Boolean(phone);
+  const name = noName ? `Customer ${phone.slice(-4)}` : given;
   const delivery = b.delivery === "ship" ? "ship" : "pickup";
   const address = String(b.address || "").trim().slice(0, 300);
   const city = String(b.city || "").trim().slice(0, 60);
@@ -515,7 +561,7 @@ async function createOrder(req, res) {
   if (q.problems.length) return send(res, 409, { error: q.problems.length === 1 ? `${q.problems[0].name || "One piece"}: ${q.problems[0].text}.` : "Some pieces in your bag changed. Please check your bag.", problems: q.problems });
   // Coins, only while the shop has redeeming switched on, and never more than the cap.
   const coinsUsed = me && b.useCoins ? accounts.usable(me, q.goods) : 0;
-  if (!me) { const made = accounts.create({ name }); me = made.customer; setSession(req, res, made.token); }
+  if (!me) { const made = accounts.create({ name: given }); me = made.customer; setSession(req, res, made.token); }
   const orders = loadOrders();
   const lines = q.lines.map(({ _p, image, ...l }) => l);
   const order = {
@@ -524,13 +570,14 @@ async function createOrder(req, res) {
     lot: lines[0].lot, ...(lines.length === 1 && lines[0].size ? { size: lines[0].size } : {}),
     goods: q.goods, ...(coinsUsed ? { coinsUsed } : {}), amount: q.goods - coinsUsed + q.shipping,
     ...(q.shipping ? { shipping: q.shipping, kg: q.chargedKg } : {}),
-    name, phone, delivery, address, city, pin, ...(b.hideName ? { hideName: true } : {}),
+    name, ...(noName ? { noName: true } : {}), phone, delivery, address, city, pin, ...(b.hideName ? { hideName: true } : {}),
+    ...(b.form === "a" || b.form === "b" ? { form: b.form } : {}),
     status: "awaiting_payment", createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + ORDER_WINDOW_MS).toISOString(),
   };
   orders.push(order);
   saveOrders(orders);
   if (coinsUsed) accounts.spend(me.id, coinsUsed, order.code);
-  accounts.setAddress(me.id, { name, phone, delivery, address, city, pin });
+  accounts.setAddress(me.id, { name: given, phone, delivery, address, city, pin });
   // Nobody else can pay for a last piece during the window.
   const items = load();
   let first = null;
@@ -541,7 +588,29 @@ async function createOrder(req, res) {
   }
   save(items);
   orderAlert(order, first);
-  send(res, 200, { id: order.id, code: order.code, amount: order.amount, goods: order.goods, coinsUsed, lot: order.lot, shipping: q.shipping, left: ORDER_WINDOW_MS, lines: lines.length });
+  send(res, 200, { id: order.id, code: order.code, amount: order.amount, goods: order.goods, coinsUsed, lot: order.lot, shipping: q.shipping, left: ORDER_WINDOW_MS, lines: lines.length, ...(noName ? { noName: true } : {}) });
+}
+
+// "Hi Aamir," or just "Hi," while the order has no name yet.
+const hiTo = (o) => (o.noName ? "Hi" : `Hi ${o.name}`);
+
+// The name for a number-only order, given on the pay screen. Once only: a name already on the order stays.
+async function orderName(req, res, id) {
+  let b;
+  try { b = JSON.parse(await readBody(req, 2 * 1024)); } catch { return send(res, 400, { error: "Something went wrong. Please try again." }); }
+  // No flood guard here: it needs the order's own unguessable id and changes one thing, once.
+  const name = String(b.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!name) return send(res, 400, { error: "Please add your name." });
+  const orders = loadOrders(), o = orders.find((x) => x.id === id);
+  if (!o) return send(res, 404, { error: "Order not found." });
+  if (!o.noName) return send(res, 200, { ok: true, name: o.name });
+  o.name = name; delete o.noName;
+  saveOrders(orders);
+  if (o.customerId) accounts.setAddress(o.customerId, { name, phone: o.phone, delivery: o.delivery, address: o.address, city: o.city, pin: o.pin });
+  // The bill may already be written (the shop confirmed first): put the name on it too.
+  if (o.invoice) { const all = billing.loadInvoices(), inv = all.find((x) => x.id === o.invoice); if (inv && inv.customer && !inv.customer.name) { inv.customer.name = name; billing.saveInvoices(all); } }
+  // No second WhatsApp alert: the shop sees the name in the portal and in its confirm reply.
+  send(res, 200, { ok: true, name });
 }
 
 // "Pay now" pages from before the payment window are still open in some phones: nothing they send counts.
@@ -549,12 +618,12 @@ const refused = (res) => send(res, 409, { error: "Please refresh this page and o
 
 function orderAlert(o, p) {
   const where = o.delivery === "ship" ? `🚚 Ship to: ${o.address}, ${o.city} ${o.pin}` : "🏬 Pickup at the store";
-  const hello = encodeURIComponent(`Hi ${o.name}, Vibe X here about your order ${o.code} (${o.productName}).`);
+  const hello = encodeURIComponent(`${hiTo(o)}, Vibe X here about your order ${o.code} (${o.productName}).`);
   sendToOwner({
     id: crypto.randomBytes(6).toString("hex"), at: new Date().toISOString(), kind: "order",
     summary: { kind: "order", ref: o.code },
     image: (p && p.image) || null,
-    text: `💰 *New order ${o.code}: ${Math.round(ORDER_WINDOW_MS / 60e3)} minutes to confirm*\n${linesText(o)}\n*Total ${inr(o.amount)}*${o.coinsUsed ? ` (${inr(o.coinsUsed)} paid in coins)` : ""}${o.shipping ? ` (includes ${inr(o.shipping)} courier for ${o.kg} kg)` : ""}\n\n👤 ${o.name}\n📞 ${prettyPhone(o.phone)}\n${where}\n🧾 Look for note ${o.code}\n\nThe customer is on the payment screen now. When ${inr(o.amount)} reaches your bank, reply:\n*confirm ${o.code}* or *cancel ${o.code}*\n\nMessage customer: https://wa.me/91${o.phone}?text=${hello}`,
+    text: `💰 *New order ${o.code}: ${Math.round(ORDER_WINDOW_MS / 60e3)} minutes to confirm*\n${linesText(o)}\n*Total ${inr(o.amount)}*${o.coinsUsed ? ` (${inr(o.coinsUsed)} paid in coins)` : ""}${o.shipping ? ` (includes ${inr(o.shipping)} courier for ${o.kg} kg)` : ""}\n\n👤 ${o.noName ? "Name not given yet (number-only form)" : o.name}\n📞 ${prettyPhone(o.phone)}\n${where}\n🧾 Look for note ${o.code}\n\nThe customer is on the payment screen now. When ${inr(o.amount)} reaches your bank, reply:\n*confirm ${o.code}* or *cancel ${o.code}*\n\nMessage customer: https://wa.me/91${o.phone}?text=${hello}`,
   });
 }
 
@@ -719,7 +788,7 @@ function orderCommand(text) {
     saveOrders(orders);
     if (o.customerId) accounts.undo(o.customerId, o.code);
     if (lapsed) return `❌ ${o.code} closed. If ${o.name} did pay, refund ${inr(o.amount)} to ${prettyPhone(o.phone)}.`;
-    return `❌ ${o.code} cancelled. ${orderLines(o).length > 1 ? "Its pieces are" : `“${o.productName}” is`} back on sale.\nTell the customer: ${hello(`Hi ${o.name}, Vibe X here. We couldn't find your payment for order ${o.code}. Could you send the payment screenshot?`)}`;
+    return `❌ ${o.code} cancelled. ${orderLines(o).length > 1 ? "Its pieces are" : `“${o.productName}” is`} back on sale.\nTell the customer: ${hello(`${hiTo(o)}, Vibe X here. We couldn't find your payment for order ${o.code}. Could you send the payment screenshot?`)}`;
   }
   if (o.status === "confirmed") return `${o.code} is already confirmed.`;
   if (o.status === "cancelled") return `${o.code} was cancelled. Ask the customer to order again.`;
@@ -734,7 +803,7 @@ function orderCommand(text) {
   const sale = billing.sell(sellLines, {
     source: "website", order: o.code, holdFor: o.code, payment: "upi",
     charges: o.shipping ? [{ label: `Courier (${o.kg} kg)`, amount: o.shipping }] : [],
-    customer: { name: o.name, phone: o.phone, address: o.delivery === "ship" ? `${o.address}, ${o.city} ${o.pin}` : "" },
+    customer: { name: o.noName ? "" : o.name, phone: o.phone, address: o.delivery === "ship" ? `${o.address}, ${o.city} ${o.pin}` : "" },
   });
   if (sale.error && o.status === "lapsed") return `⚠️ Can't confirm ${o.code}: “${o.productName}” has gone since the order lapsed.\nIf ${o.name} paid, refund ${inr(o.amount)} to ${prettyPhone(o.phone)}, then send *cancel ${o.code}*.`;
   if (sale.error) return `⚠️ Can't confirm ${o.code}: ${sale.error}\nIf the customer has paid, refund them and send *cancel ${o.code}*.`;
@@ -747,7 +816,7 @@ function orderCommand(text) {
   const next = o.delivery === "ship" ? (SHOP.policy?.photoBeforeDispatch ? "📸 Send them a photo of this exact piece on WhatsApp, as the website promises. Then pack it for shipping" : "Pack it for shipping") : "Keep it aside for pickup";
   const after = sale.products.find((x) => x.id === o.productId);
   const marked = orderLines(o).length > 1 ? `${orderLines(o).length} pieces marked sold` : `“${o.productName}” marked ${after.status === "sold" ? "SOLD" : `sold (${after.quantity} left)`}`;
-  return `✅ ${o.code} confirmed. ${marked}.\n🧾 Bill ${sale.invoice.number}: ${billUrl(sale.invoice)}\n${next}. The customer's screen already shows it's confirmed.\nMessage them: ${hello(`Hi ${o.name}, Vibe X here. Payment received for ${o.code} (${o.productName}). ${o.delivery === "ship" ? "We'll share tracking once it ships." : "It's ready for pickup at the store."}`)}`;
+  return `✅ ${o.code} confirmed. ${marked}.\n🧾 Bill ${sale.invoice.number}: ${billUrl(sale.invoice)}\n${next}. The customer's screen already shows it's confirmed.\nMessage them: ${hello(`${hiTo(o)}, Vibe X here. Payment received for ${o.code} (${o.productName}). ${o.delivery === "ship" ? "We'll share tracking once it ships." : "It's ready for pickup at the store."}`)}`;
 }
 
 // ---- Owner key ----
@@ -766,6 +835,11 @@ async function analyticsDigest(days) {
     leftCheckoutAt: r.abandonAt || {},
     stuck: top(r.stuck, 8, ({ kind, where, label, visits }) => ({ kind, where, label, visits })),
     products: top(r.products, 10, ({ name, views, clicks, checkout, paid, conv }) => ({ name, views, taps: clicks, checkout, paid, conv })),
+    shelf: r.shelf, categories: r.categories,
+    pages: (r.footfall || []).map(({ label, visits, people, medianTime, exitRate, buyers }) => ({ label, visits, people, medianTime, exitRate, buyers })),
+    features: (r.features || []).map(({ label, people, share, buyers }) => ({ label, people, share, buyers })),
+    searches: top(r.searches, 10, ({ key, people, none }) => ({ term: key, people, foundNothing: none })),
+    whatsapp: r.chats ? { people: r.chats.people, taps: r.chats.taps, from: r.chats.places.map(({ label, n }) => ({ label, n })) } : null,
     sources: top(r.sources, 6, ({ key, n, paid, conv }) => ({ key, visits: n, paid, conv })),
     devices: top(r.devices, 4, ({ key, n, paid, conv, frictionRate }) => ({ key, visits: n, paid, conv, frictionRate })),
     delivery: r.delivery, payTabs: r.payTabs, speed: r.speed, ratings: r.ratings,
@@ -798,6 +872,7 @@ function legacyProductPage(title, head, id) {
 <title>${escHtml(title)}</title>
 ${head}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/shop.css">
@@ -806,7 +881,7 @@ ${head}
 <nav class="nav"><a href="/#rack">New drops</a><a class="nav-ig" href="https://www.instagram.com/vibex.india/" target="_blank" rel="noopener">Instagram ↗</a></nav></div></header>
 <main class="wrap pdp" id="pdp" data-id="${escHtml(id)}"></main>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="/config.js"></script><script src="/art.js"></script><script src="/order.js"></script><script src="/vendor/qrcode.js"></script><script src="/checkout.js"></script><script src="/bag.js"></script><script src="/pdp.js"></script><script src="/salebar.js"></script><script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script>
+<script src="/config.js"></script><script src="/art.js"></script><script src="/order.js"></script><script src="/vendor/qrcode.js"></script><script src="/checkout.js"></script><script src="/bag.js"></script><script src="/pdp.js"></script><script src="/salebar.js"></script><script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script><script src="/race.js"></script>
 </body></html>`;
 }
 
@@ -818,6 +893,7 @@ function pageShell({ title, head = "", body, scripts = [] }) {
 <title>${escHtml(title)}</title>
 ${head}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="/vendor/phosphor/style.css">
 <link rel="stylesheet" href="/shop.css">
@@ -835,7 +911,7 @@ ${head}
 <nav class="foot-links" aria-label="Policies"><a href="/returns">Returns and refunds</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></nav></div>
 <p class="foot-note">© 2026 Vibe X · The Surplus Room, Srinagar, Kashmir</p></div></footer>
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="/config.js"></script>${scripts.map((src) => `<script src="${src}"></script>`).join("")}<script src="/ui.js"></script><script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script>
+<script src="/config.js"></script>${scripts.map((src) => `<script src="${src}"></script>`).join("")}<script src="/ui.js"></script><script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script><script src="/race.js"></script>
 </body></html>`;
 }
 
@@ -847,6 +923,7 @@ function v1Shell({ title, head = "", body, scripts = [] }) {
 <title>${escHtml(title)}</title>
 ${head}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/shop.css">
@@ -857,7 +934,7 @@ ${head}
 <footer class="foot"><div class="wrap"><div class="foot-mark">VIBE<span>X</span></div>
 <div class="foot-row mono"><span>© Vibe X · The Surplus Room</span><span>World brands, one destination</span></div>
 <nav class="foot-links" aria-label="Policies"><a href="/returns">Returns and refunds</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></nav></div></footer>
-${scripts.length ? `<div class="toast" id="toast" role="status" hidden></div><script src="/config.js"></script>${scripts.map((src) => `<script src="${src}"></script>`).join("")}` : ""}<script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script>
+${scripts.length ? `<div class="toast" id="toast" role="status" hidden></div><script src="/config.js"></script>${scripts.map((src) => `<script src="${src}"></script>`).join("")}` : ""}<script src="/newtab.js"></script><script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script><script src="/race.js"></script>
 </body></html>`;
 }
 
@@ -874,7 +951,14 @@ function notFoundPage(res) {
 }
 
 const legal = require("./lib/legal");
-function legalPage(res, key) {
+// Canonical link + Open Graph tags for pages whose HTML is not built per request.
+function canonicalHead(req, urlPath, title, desc) {
+  const origin = siteOrigin(req);
+  const tags = [["og:type", "website"], ["og:site_name", SHOP.name], ["og:title", title], ["og:description", desc], ["og:url", origin + urlPath], ["og:image", origin + "/logo.jpg"]]
+    .map(([k, v]) => `<meta property="${k}" content="${escHtml(v)}">`).join("\n");
+  return `<link rel="canonical" href="${escHtml(origin + urlPath)}">\n${tags}\n<meta name="twitter:card" content="summary">\n`;
+}
+function legalPage(req, res, key) {
   const page = legal.pages(SHOP)[key];
   const todo = legal.missing(SHOP);
   const banner = todo.length ? `<p class="draft">This page is being finalised. Still to add: ${escHtml(todo.join(", "))}.</p>` : "";
@@ -883,7 +967,7 @@ function legalPage(res, key) {
   const frame = SHELL === "v1" ? v1Shell : pageShell;
   send(res, 200, frame({
     title: `${page.title} · Vibe X`,
-    head: `<meta name="description" content="${escHtml(page.summary)}">`,
+    head: `<meta name="description" content="${escHtml(page.summary)}">\n` + canonicalHead(req, "/" + key, `${page.title} · Vibe X`, page.summary),
     body: SHELL === "v1" ? `<div class="legal">${inner}</div>` : `<main class="wrap legal">${inner}</main>`,
   }), "text/html; charset=utf-8");
 }
@@ -928,7 +1012,24 @@ function kitData() {
 }
 const holds = require("./lib/holds")();
 // A piece with one size has nothing to choose, so the page sends none: the same rule as an order, or a hold wouldn't protect it.
-function holdSize(p, size) { const options = p ? optionsOf(p) : []; return options.length === 1 ? options[0].size || "" : String(size || ""); }
+// One piece left in all, with no count per size: it is one piece whatever size is named, so it gets one hold.
+const onePieceInAll = (p) => Boolean(p) && !p.sizeStock && billing.stockOf(p) === 1;
+function holdSize(p, size) { if (onePieceInAll(p)) return ""; const options = p ? optionsOf(p) : []; return options.length === 1 ? options[0].size || "" : String(size || ""); }
+// The 15 second race for a last piece (lib/races.js). shop.json -> rush.race switches it on.
+const races = require("./lib/races")();
+const RACE_ON = SHOP.rush?.race === true;
+// Visitors who have a last piece in their bag and are on the site now, on any page. Their own page says so every few
+// seconds (lib/race.js), and it only counts while the shop can really see them here.
+const bagWatch = new Map(), BAG_SEEN_MS = 20e3; // product id -> Map(visitor -> when)
+function bagHolders(id, add) {
+  const t = Date.now();
+  let m = bagWatch.get(id);
+  if (add && analytics.isActive(add)) { if (!m) bagWatch.set(id, (m = new Map())); if (m.size < 50 || m.has(add)) m.set(add, t); }
+  if (!m) return [];
+  for (const [who, at] of m) if (t - at > BAG_SEEN_MS || !analytics.isActive(who)) m.delete(who);
+  if (!m.size) bagWatch.delete(id);
+  return [...m.keys()];
+}
 // Only the true last piece gets a hold: with more in stock there's nothing to protect, and no reason to say so.
 function isLastPiece(p, size) {
   const options = optionsOf(p), picked = options.find((o) => o.size === size);
@@ -939,7 +1040,32 @@ function isLastPiece(p, size) {
 const lab = require("./lib/lab")({ STORE });
 const REC_RATE = Math.max(0, Math.min(100, Number(process.env.REC_RATE ?? 25))); // % of visits recorded
 SHOP.recRate = REC_RATE; // for the privacy page
-const analytics = createAnalytics({ onEvent: (ev) => lab.see(ev), STORE, productName: (id) => load().find((p) => p.id === id)?.name || id, productNames: () => Object.fromEntries(load().map((p) => [p.id, p.name])) });
+// The number-only checkout form against the usual one: who opened each, who reached the pay screen, who paid.
+// One count per visitor, from the site's own events (checkout carries the form in x).
+const FORM_TEST = path.join(STORE, "form-test.json");
+let formTally = readJson(FORM_TEST, { arms: {}, pay: {}, paid: {} }), formDirty = false;
+function formSee(ev) {
+  if (ev.e === "checkout" && (ev.x === "a" || ev.x === "b") && ev.v && !formTally.arms[ev.v]) { formTally.arms[ev.v] = ev.x; formDirty = true; }
+  else if ((ev.e === "details" || ev.e === "paid") && formTally.arms[ev.v]) { const k = ev.e === "details" ? "pay" : "paid"; if (!formTally[k][ev.v]) { formTally[k][ev.v] = 1; formDirty = true; } }
+}
+function formResult() {
+  const out = { a: { opened: 0, reachedPay: 0, paid: 0 }, b: { opened: 0, reachedPay: 0, paid: 0 } };
+  for (const [v, arm] of Object.entries(formTally.arms)) { out[arm].opened++; if (formTally.pay[v]) out[arm].reachedPay++; if (formTally.paid[v]) out[arm].paid++; }
+  return { a: { label: "Name and number", ...out.a }, b: { label: "Number only", ...out.b } };
+}
+setInterval(() => { if (formDirty) { writeJson(FORM_TEST, formTally); formDirty = false; } }, 15e3).unref();
+// Names for the analytics page. Several listed pieces can share a name (eleven "Uspa Sweater"), so those carry their lot too.
+let anNames = { at: 0, map: {} };
+function analyticsNames() {
+  if (Date.now() - anNames.at < 5000) return anNames.map;
+  const list = load(), key = (p) => String(p.name || "").trim().toLowerCase(), times = {};
+  for (const p of list) if (isPublic(p)) times[key(p)] = (times[key(p)] || 0) + 1;
+  anNames = { at: Date.now(), map: Object.fromEntries(list.map((p) => [p.id, isPublic(p) && times[key(p)] > 1 ? `${p.name} · ${lotOf(p)}` : p.name])) };
+  return anNames.map;
+}
+// Everything listed on the website right now, so a piece nobody has looked at still shows up in the report.
+const analyticsCatalog = () => { const names = analyticsNames(); return load().filter(isPublic).map((p) => ({ id: p.id, name: names[p.id] || p.name, code: lotOf(p), category: p.category || "", subcategory: p.subcategory || "", price: p.price || 0, stock: billing.stockOf(p), status: p.status || "", image: p.image || "", wardrobe: Boolean(p.wardrobe), createdAt: p.createdAt || "" })); };
+const analytics = createAnalytics({ onEvent: (ev) => { lab.see(ev); formSee(ev); }, STORE, productName: (id) => analyticsNames()[id] || id, productNames: analyticsNames, catalog: analyticsCatalog });
 // SIGTERM (a deploy or restart): see shutdown() next to the server below.
 
 // ---- Customer accounts (lib/accounts.js): bag, wishlist, address, orders, coins ----
@@ -1003,7 +1129,7 @@ function productMeta(req, id) {
   const origin = siteUrl() || `${proto}://${req.headers.host}`;
   const title = p ? `${p.name}${p.price ? ` · ₹${p.price.toLocaleString("en-IN")}` : ""} · Vibe X` : "Vibe X · The Surplus Room";
   const desc = p?.description ? p.description.slice(0, 200) : p
-    ? [p.brand, p.category, p.sizes, p.status === "sold" ? "Sold" : "In stock at Vibe X, Srinagar"].filter(Boolean).join(" · ")
+    ? [p.name, p.brand, p.category, p.sizes && `Size ${p.sizes}`, billing.stockOf(p) > 0 && p.status !== "sold" ? "Original surplus, in stock at Vibe X, Srinagar. Ships across India." : "Sold"].filter(Boolean).join(" · ").slice(0, 200)
     : "Original world-brand surplus. Srinagar, Kashmir.";
   const og = [
     ["og:type", "product"], ["og:site_name", "Vibe X"], ["og:title", title], ["og:description", desc],
@@ -1016,7 +1142,7 @@ function productMeta(req, id) {
     const url = `${origin}/p/${encodeURIComponent(id)}`;
     const product = {
       "@context": "https://schema.org", "@type": "Product", name: p.name, url,
-      ...(p.description ? { description: p.description.slice(0, 500) } : {}),
+      description: p.description ? p.description.slice(0, 500) : desc,
       ...(p.image ? { image: origin + p.image } : {}),
       ...(p.brand ? { brand: { "@type": "Brand", name: p.brand } } : {}),
       ...(p.category ? { category: p.category } : {}),
@@ -1065,12 +1191,41 @@ function sitemapXml(req) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${escHtml(origin + u)}</loc></url>`).join("\n")}\n</urlset>\n`;
 }
 
+// llms.txt: a plain-text summary of the shop for AI search. Only facts from shop.json.
+function llmsTxt(req) {
+  const origin = siteOrigin(req);
+  const b = SHOP.business || {};
+  const pol = SHOP.policy || {};
+  const c = pol.courier || {};
+  const L = [`# ${SHOP.name}`, "", `> ${SHOP.name} (${SHOP.tagline || "surplus store"}) sells original world-brand surplus clothing, footwear and fragrances from ${SHOP.city}, with shipping across India.`, ""];
+  L.push("## Store", "");
+  if (b.legalName) L.push(`- Legal name: ${b.legalName}`);
+  if (b.address) L.push(`- Address: ${b.address}`);
+  if (b.phone) L.push(`- Phone / WhatsApp: ${b.phone}`);
+  if (SHOP.maps) L.push(`- Map: ${SHOP.maps}`);
+  if (SHOP.instagram) L.push(`- Instagram: ${SHOP.instagram}`);
+  if (SHOP.youtube && SHOP.youtube.channel) L.push(`- YouTube: ${SHOP.youtube.channel}`);
+  L.push("", "## Shipping and returns", "");
+  if (pol.dispatchWorkingDays) L.push(`- Orders are dispatched within ${pol.dispatchWorkingDays} working days.`);
+  if (pol.deliveryDays) L.push(`- Delivery takes ${pol.deliveryDays} days after dispatch.`);
+  if (c.perKg) L.push(`- Courier charge: Rs ${c.perKg} per kg outside Kashmir${c.insideKashmirPerKg ? `, Rs ${c.insideKashmirPerKg} per kg inside Kashmir` : ""}, charged per started kg.`);
+  if (pol.changeOfMindDays) L.push(`- Change-of-mind returns within ${pol.changeOfMindDays} days (see ${origin}/returns for the full terms).`);
+  if (pol.damageReportHours) L.push(`- Report a damaged or wrong piece within ${pol.damageReportHours} hours of delivery.`);
+  if (pol.refundWorkingDays) L.push(`- Refunds are made within ${pol.refundWorkingDays} working days.`);
+  L.push("- Each piece is one of a few, so sizes are limited. Prices are in Indian rupees (INR).", "", "## Pages", "",
+    `- [Shop (home)](${origin}/): featured pieces and shop details`,
+    `- [Wardrobe](${origin}/wardrobe): browse the pieces`,
+    `- [Returns](${origin}/returns)`, `- [Terms](${origin}/terms)`, `- [Privacy](${origin}/privacy)`, `- [Contact](${origin}/contact)`,
+    `- [Sitemap](${origin}/sitemap.xml): every product page, /p/<id>`, "");
+  return L.join("\n");
+}
+
 // Home page: the static file plus canonical, Open Graph and Store JSON-LD. Only facts from shop.json.
 function homeHead(req) {
   const origin = siteOrigin(req);
   const b = SHOP.business || {};
   const title = "Vibe X · The Surplus Store, Srinagar";
-  const desc = "Original world-brand surplus clothing, footwear and fragrances. Srinagar, Kashmir. Pan-India shipping.";
+  const desc = "Original world-brand surplus clothing, footwear and fragrances. Visit the store in Khanyaar, Srinagar or order on WhatsApp. Pan-India shipping.";
   const parts = String(b.address || "").split(",").map((x) => x.trim()).filter(Boolean);
   const pin = (String(b.address || "").match(/\b(\d{6})\s*$/) || [])[1];
   const ld = {
@@ -1087,9 +1242,38 @@ function homeHead(req) {
     .map(([k, v]) => `<meta property="${k}" content="${escHtml(v)}">`).join("\n");
   return `<link rel="canonical" href="${escHtml(origin + "/")}">\n${og}\n<meta name="twitter:card" content="summary">\n<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>\n`;
 }
+// Visible FAQ + FAQPage JSON-LD. Every answer is built from shop.json policy values already shown on the policy pages.
+function homeFaq() {
+  const b = SHOP.business || {}, pol = SHOP.policy || {}, c = pol.courier || {};
+  const qa = [];
+  if (pol.dispatchWorkingDays && pol.deliveryDays) qa.push(["How long does delivery take?", `Orders are dispatched within ${pol.dispatchWorkingDays} working days, and delivery takes ${pol.deliveryDays} days after dispatch. We ship anywhere in India.`]);
+  if (c.perKg) qa.push(["How much is the courier charge?", `Rs ${c.perKg} per kg outside Kashmir${c.insideKashmirPerKg ? ` and Rs ${c.insideKashmirPerKg} per kg inside Kashmir` : ""}, charged per started kg.`]);
+  if (pol.changeOfMindDays) qa.push(["Can I return something I changed my mind about?", `Yes, within ${pol.changeOfMindDays} days. The full terms are on the Returns page.`]);
+  if (pol.damageReportHours) qa.push(["What if my piece arrives damaged or wrong?", `Tell us within ${pol.damageReportHours} hours of delivery.${pol.refundWorkingDays ? ` Refunds are made within ${pol.refundWorkingDays} working days.` : ""}`]);
+  qa.push(["How do I pay?", "Pay by UPI when you order, or message us on WhatsApp about the exact piece."]);
+  if (b.address) qa.push(["Where is the store?", `${SHOP.name} is at ${b.address}. You can pick a piece up in person or have it shipped.`]);
+  if (qa.length < 2) return { html: "", ld: "" };
+  const html = `<section class="faq wrap" id="faq" aria-labelledby="faq-h">
+    <header class="sec-head"><h2 class="sec-h" id="faq-h">Questions</h2></header>
+    <div class="faq-list">${qa.map(([q, a]) => `<details><summary>${escHtml(q)}</summary><p>${escHtml(a)}</p></details>`).join("")}</div>
+  </section>
+
+  `;
+  const ld = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: qa.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
+  return { html, ld: `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>\n` };
+}
 function homePage(req, res) {
   let html = fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8");
-  html = html.replace("</head>", () => homeHead(req) + "</head>");
+  const faq = homeFaq();
+  html = html.replace("</head>", () => homeHead(req) + faq.ld + "</head>");
+  if (faq.html) html = html.replace('<section class="store wrap" id="visit"', () => faq.html + '<section class="store wrap" id="visit"');
+  send(res, 200, html, "text/html; charset=utf-8", "no-cache");
+}
+
+function wardrobePage(req, res) {
+  let html = fs.readFileSync(path.join(PUBLIC, "wardrobe.html"), "utf8");
+  const desc = (html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  html = html.replace("</head>", () => canonicalHead(req, "/wardrobe", "The Wardrobe · Vibe X", desc) + "</head>");
   send(res, 200, html, "text/html; charset=utf-8", "no-cache");
 }
 
@@ -2064,7 +2248,7 @@ function liveReply(product, win) {
 // How the "just bought" banner names a buyer: first name and city, nothing else. A website buyer can
 // tick to stay anonymous; a counter buyer stays anonymous unless the bill was ticked to show them.
 function buyerLabel(sale, order, invoice) {
-  const shown = order ? (order.hideName ? "" : order.name) : invoice?.showName ? invoice.customer?.name : "";
+  const shown = order ? (order.hideName || order.noName ? "" : order.name) : invoice?.showName ? invoice.customer?.name : "";
   const word = String(shown || "").trim().split(/\s+/)[0];
   const name = /^\p{L}{2,20}$/u.test(word) ? word[0].toUpperCase() + word.slice(1).toLowerCase() : "";
   const shipped = order?.delivery === "ship" ? String(order.city || "").trim() : "";
@@ -2395,6 +2579,7 @@ async function billingRoute(req, res, route, url, who, body, reply, post, get) {
     save(r.items);
     return send(res, 200, { preview: false, report: r.report });
   }
+  if (get && route === "form-test") return send(res, 200, formResult());
   if (get && route === "dashboard") {
     return send(res, 200, { ...books.dashboard(), today: billing.today(), attention: attention() });
   }
@@ -2425,7 +2610,17 @@ async function billingRoute(req, res, route, url, who, body, reply, post, get) {
     const b = (await body()) || {};
     return reply(dm[3] === "cancel" ? documents.cancelDoc(dm[2]) : documents.convertDoc(dm[2], b));
   }
-  if (get && route === "orders") { const items = load(); return send(res, 200, loadOrders().slice(-200).reverse().map(({ proof, ...o }) => ({ ...o, lapsesAt: lapsesAt(o, items) }))); }
+  // stillHere: every piece of the order can still be bought, so a follow-up can honestly say "it's still here".
+  if (get && route === "orders") { const items = load(), here = new Map(items.map((p) => [p.id, p.status === "available"])); return send(res, 200, loadOrders().slice(-200).reverse().map(({ proof, ...o }) => ({ ...o, lapsesAt: lapsesAt(o, items), stillHere: orderLines(o).every((l) => here.get(l.productId)) }))); }
+  // The owner pressed "Follow up" or "Ask for a review": remember when, so nobody is messaged twice.
+  const om3 = /^orders\/(VX-\d{4})\/(followed|review-asked)$/.exec(route);
+  if (post && om3) {
+    const all = loadOrders(), o = all.find((x) => x.code === om3[1]);
+    if (!o) return send(res, 404, { error: "No such order." });
+    o[om3[2] === "followed" ? "followedAt" : "reviewAskedAt"] = new Date().toISOString();
+    saveOrders(all);
+    return send(res, 200, { ok: true });
+  }
   const om2 = /^orders\/(VX-\d{4})\/(confirm|cancel)$/.exec(route);
   if (post && om2) { const text = orderCommand(`${om2[2]} ${om2[1]}`); return /^[✅❌]/.test(text) ? send(res, 200, { ok: true, text }) : send(res, 409, { error: text.replace(/\n[\s\S]*/, "") }); }
   if (get && route === "reports") return send(res, 200, reports.LIST);
@@ -2516,12 +2711,14 @@ async function handle(req, res) {
       if (toDomain(req, res, p, url)) return;
       if (req.method === "GET" && p === "/api/products") return send(res, 200, publicProducts());
       if (req.method === "GET" && p === "/api/recent-sales") return send(res, 200, recentSales());
+      if (req.method === "GET" && p.startsWith("/api/pin/")) return send(res, 200, await pinPlace(p.slice(9), clientIp(req)), "application/json", "public, max-age=86400");
       if (p === "/webhook" && (req.method === "GET" || req.method === "POST")) return await whatsappWebhook(req, res, url);
       if (req.method === "POST" && p === "/api/enquiry") return await handleEnquiry(req, res);
       if (req.method === "POST" && p === "/api/orders") return await createOrder(req, res);
       if (p.startsWith("/api/account/")) return await accountApi(req, res, p.slice("/api/account/".length));
-      const om = /^\/api\/orders\/([a-f0-9]{16})(\/paid|\/cancel)?$/.exec(p);
+      const om = /^\/api\/orders\/([a-f0-9]{16})(\/paid|\/cancel|\/name)?$/.exec(p);
       if (om && req.method === "POST" && om[2] === "/paid") return refused(res);
+      if (om && req.method === "POST" && om[2] === "/name") return await orderName(req, res, om[1]);
       if (om && req.method === "POST" && om[2]) return orderCancel(res, om[1]);
       if (om && req.method === "GET" && !om[2]) {
         const o = loadOrders().find((x) => x.id === om[1]);
@@ -2656,7 +2853,19 @@ async function handle(req, res) {
         return send(res, 200, invoicePage(d.doc, SHOP, { thermal: url.searchParams.get("size") === "80", owner: url.searchParams.has("o"), title: d.title, labels: d.labels }), "text/html; charset=utf-8");
       }
       if (p.startsWith("/seed-photos/")) return serveFile(res, SEED_PHOTOS, p.slice("/seed-photos/".length));
-      if (p.startsWith("/uploads/")) return serveFile(res, UPLOADS, p.slice("/uploads/".length), "public, max-age=3600"); // an hour: a replaced photo keeps its name
+      // A photo asked for with its version (?v=) can be kept for a year: a replaced photo gets a new version.
+      // Without one it is kept an hour, because a replaced photo keeps its name.
+      const keepPhoto = url.searchParams.get("v") ? "public, max-age=31536000, immutable" : "public, max-age=3600";
+      if (p.startsWith("/uploads/")) return serveFile(res, UPLOADS, p.slice("/uploads/".length), keepPhoto);
+      const pic = /^\/pic\/(\d+)\/([^/]+)$/.exec(p);
+      if (pic && (req.method === "GET" || req.method === "HEAD")) { // a small copy; if one can't be made, the photo as sent
+        if (!PIC_WIDTHS.includes(Number(pic[1]))) return send(res, 404, "Not found", "text/plain");
+        const fmt = /image\/webp/.test(String(req.headers.accept || "")) ? "webp" : "jpg";
+        const file = await pics.make(pic[2], Number(pic[1]), fmt);
+        res.setHeader("Vary", "Accept");
+        if (file) return serveFile(res, path.dirname(file), path.basename(file), keepPhoto);
+        return serveFile(res, UPLOADS, pic[2], "public, max-age=3600");
+      }
       if (p === "/config.js") return sendConfig(res);
       if (p === "/newtab.js") return serveFile(res, path.join(ROOT, "lib"), "newtab.js");
       if (p === "/track.js") return serveFile(res, path.join(ROOT, "lib"), "track.js");
@@ -2666,6 +2875,7 @@ async function handle(req, res) {
       if (p === "/owner/replay.css") return serveFile(res, path.join(ROOT, "node_modules", "rrweb", "dist"), "style.min.css", "public, max-age=86400");
       if (p === "/guide.js") return serveFile(res, path.join(ROOT, "lib"), "guide.js");
       if (p === "/rush.js") return serveFile(res, path.join(ROOT, "lib"), "rush.js");
+      if (p === "/race.js") return serveFile(res, path.join(ROOT, "lib"), "race.js");
       // The Drop Kit: Status cards for the owner, a short link for the card, and a line for anyone who arrives too late.
       if (p === "/kit") return serveFile(res, path.join(ROOT, "owner"), "kit.html");
       const dm = /^\/d\/(\d{1,8})$/.exec(p);
@@ -2708,13 +2918,22 @@ async function handle(req, res) {
         const id = String(url.searchParams.get("id") || ""), me = String(url.searchParams.get("s") || "");
         const held = holds.anyOn(id).filter((h) => h.token !== me);
         const piece = load().filter(isPublic).find((x) => x.id === id);
-        return send(res, 200, { ...analytics.pulse(id, me), heldByOther: held.length > 0, status: piece?.status || "" });
+        const { who, ...seen } = analytics.pulse(id, me);
+        // The race: only for a true last piece nobody holds yet, and only between visitors the shop has really seen here.
+        const mine = holds.anyOn(id).some((h) => h.token === me), last = RACE_ON && piece?.status === "available" && onePieceInAll(piece);
+        // Someone with this piece in their bag is a real rival too, wherever on the site they are.
+        const fromBag = url.searchParams.get("bag") === "1", holders = last ? bagHolders(id, fromBag ? me : "") : [];
+        const here = [...new Set([...who, ...holders])];
+        const race = last && !held.length && !mine ? races.see(id, here, me) : null;
+        return send(res, 200, { ...seen, heldByOther: held.length > 0, status: piece?.status || "", ...(last ? { last: true, mine, now: Date.now(), inBags: holders.filter((x) => x !== me && !who.includes(x)).length, ...(fromBag ? { name: piece.name } : {}), ...(race ? { race } : {}) } : {}) });
       }
       if (req.method === "POST" && p === "/api/hold") {
         let b; try { b = JSON.parse(await readBody(req, 2048)); } catch { return send(res, 400, { error: "Bad request." }); }
         const item = load().filter(isPublic).find((x) => x.id === String(b.productId || "")), size = holdSize(item, b.size), token = String(b.token || "");
         if (!item || item.status !== "available" || !/^[a-f0-9]{16}$/.test(token) || !isLastPiece(item, size)) return send(res, 200, { held: false });
-        return send(res, 200, { ...holds.take(item.id, size, token, clientIp(req)), now: Date.now() });
+        const got = holds.take(item.id, size, token, clientIp(req));
+        if (got.held) races.end(item.id); // the race is over the moment someone has it
+        return send(res, 200, { ...got, now: Date.now() });
       }
       if (req.method === "POST" && p === "/api/hold/release") {
         let b; try { b = JSON.parse(await readBody(req, 2048)); } catch { return send(res, 400, { error: "Bad request." }); }
@@ -2726,15 +2945,16 @@ async function handle(req, res) {
       const pv = /^\/preview\/(classic|modern)(\/.*)?$/.exec(p);
       if (pv) return previewRoute(req, res, pv[1], pv[2] || "");
       if (req.method === "GET" && p === "/robots.txt") return send(res, 200, robotsTxt(req), "text/plain; charset=utf-8", "public, max-age=3600");
+      if (req.method === "GET" && p === "/llms.txt") return send(res, 200, llmsTxt(req), "text/plain; charset=utf-8", "public, max-age=3600");
       if (req.method === "GET" && p === "/sitemap.xml") return send(res, 200, sitemapXml(req), "application/xml; charset=utf-8", "public, max-age=900");
       if (p === "/" ) return homePage(req, res);
       if (p === "/account" || p === "/bag") return accountPage(res, p.slice(1));
       if (p === "/demo") return serveFile(res, PUBLIC, "demo.html");
-      if (p === "/wardrobe") return serveFile(res, PUBLIC, "wardrobe.html");
+      if (p === "/wardrobe") return wardrobePage(req, res);
       const pm = /^\/p\/([\w-]{1,40})$/.exec(p);
       if (pm) return productPage(req, res, pm[1]);
       const legalKey = { "/returns": "returns", "/terms": "terms", "/privacy": "privacy", "/contact": "contact" }[p];
-      if (legalKey) return legalPage(res, legalKey);
+      if (legalKey) return legalPage(req, res, legalKey);
       if (!path.extname(p)) return notFoundPage(res);
       return serveFile(res, PUBLIC, p.slice(1));
     } catch (e) {
@@ -2776,6 +2996,8 @@ async function shutdown() {
 process.on("SIGTERM", shutdown);
 
 server.listen(PORT, () => {
+    // Small copies of every photo on the shop, made quietly after start so no visitor waits for one.
+    setTimeout(() => { pics.sweep(); pics.warm(load().filter(isPublic).flatMap((x) => [x.image, ...(x.images || [])]).filter(Boolean)).then((n) => console.log(`Small photos: ${pics.ready ? `${n} ready` : "OFF (sharp not installed), sending photos as uploaded"}`)); }, 5e3);
     console.log(`Vibe X demo: http://localhost:${PORT}/demo  (shop only: http://localhost:${PORT}/)`);
     console.log(aiEnabled() ? `Photo reading: ON (${MODEL})` : "Photo reading: OFF (no ANTHROPIC_API_KEY in .env), using keyword rules");
     console.log(wa.enabled() ? `WhatsApp: ON (owner ${wa.owners().map((n) => n.slice(0, 4) + "…").join(", ")})` : "WhatsApp: OFF (set WA_TOKEN, WA_PHONE_ID, WA_APP_SECRET, WA_VERIFY_TOKEN, OWNER_WHATSAPP)");

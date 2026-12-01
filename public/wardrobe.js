@@ -402,6 +402,8 @@ function cutout(img, maxH) {
   return { canvas: out, mask, w: cw, h: ch, ok };
 }
 
+// A product photo at the size needed (the server keeps small copies; see VXPic in art.js).
+const pic = (u, w, v) => { const m = /^\/uploads\/([^/?#]+)$/.exec(u || ""); return m ? `/pic/${w}/${m[1]}${v ? `?v=${encodeURIComponent(v)}` : ""}` : u || ""; };
 function loadImage(src) {
   return new Promise((res, rej) => { const i = new Image(); i.decoding = "async"; i.onload = () => res(i); i.onerror = rej; i.src = src; });
 }
@@ -684,6 +686,7 @@ function toggleDrawer(i) {
   closePanel();
   const was = openDrawer;
   openDrawer = openDrawer === i ? -1 : i;
+  if (openDrawer >= 0) track("drawer");
   if (was >= 0) sfx("drawerClose");
   if (openDrawer >= 0) sfx("drawerOpen", { delay: was >= 0 ? 0.55 : 0 });
   allDrawers.forEach((d) => { d.target = d.i === openDrawer ? 1 : 0; });
@@ -891,7 +894,7 @@ async function openInfo(it) {
     const a = document.createElement("a"); a.className = "wd-row";
     a.href = row.href || `/p/${encodeURIComponent(row.p.id)}`;
     if (row.go) a.addEventListener("click", (e) => { e.preventDefault(); row.go(); });
-    const im = document.createElement("img"); im.src = row.p.image; im.alt = ""; im.loading = "lazy";
+    const im = document.createElement("img"); im.src = pic(row.p.image, 800, row.p.pv); im.alt = ""; im.loading = "lazy";
     const t = document.createElement("span"); t.className = "t";
     const b = document.createElement("small"); b.textContent = row.p.brand || row.p.category || "";
     const nm = document.createElement("b"); nm.textContent = row.p.name;
@@ -908,8 +911,11 @@ async function openInfo(it) {
   document.body.classList.add("has-panel");
   hideHint();
 }
+// For the owner's analytics: which pieces get picked up, and whether the cabinet is explored.
+function track(x, pr) { const seen = (track.seen ||= new Set()), k = `${x}|${pr || ""}`; if (seen.has(k)) return; seen.add(k); window.VXTrack?.("wd", { x, pr }); }
 function openPanel(it) {
-  if (it.deco) return openInfo(it);
+  if (it.deco) { track("card"); return openInfo(it); }
+  track("open", it.p.id);
   $("list").hidden = true;
   $("photos").hidden = false; panel.classList.remove("info");
   if (selected && selected !== it) selected.out = 0;
@@ -936,7 +942,7 @@ function openPanel(it) {
   $("note").hidden = /pick it up|courier/i.test($("desc").textContent);
   const photos = $("photos"); photos.textContent = "";
   for (const src of [p.image, ...(p.images || [])].filter(Boolean)) {
-    const im = document.createElement("img"); im.src = src; im.alt = p.name; im.loading = "lazy"; photos.appendChild(im);
+    const im = document.createElement("img"); im.src = pic(src, 800, p.pv); im.alt = p.name; im.loading = "lazy"; photos.appendChild(im);
   }
   const order = $("order");
   order.href = `/p/${encodeURIComponent(p.id)}?utm_source=wardrobe`;
@@ -955,6 +961,7 @@ function closePanel() {
   document.body.classList.remove("has-panel");
 }
 $("close").addEventListener("click", closePanel);
+$("order").addEventListener("click", () => { if (selected?.p) track("order", selected.p.id); });
 {
   let sy0 = null, dy = 0;
   const start = (e) => {
@@ -1260,7 +1267,7 @@ async function build() {
   const total = cloth.length + scents.length + other.length;
   let done = 0;
   const tick = () => { done++; $("loadbar").style.width = `${Math.round((done / Math.max(1, total)) * 100)}%`; };
-  const cut = async (p, maxH) => { try { const c = cutout(await loadImage(p.image), maxH); tick(); return c; } catch { tick(); return null; } };
+  const cut = async (p, maxH) => { try { const c = cutout(await loadImage(pic(p.image, 1600, p.pv)), maxH); tick(); return c; } catch { tick(); return null; } };
 
   // spread the fragrances over every drawer (7 -> 3, 2, 2) so none opens empty
   const nDrawers = Math.min(DRAWERS_MAX, scents.length);
@@ -1271,7 +1278,7 @@ async function build() {
 
   const [clothCuts, scentCuts, otherCuts] = await Promise.all([
     Promise.all(cloth.map((p) => cut(p, 900))),
-    Promise.all(scents.map(async (p) => { try { const f = photoFace(await loadImage(p.image)); tick(); return f; } catch { tick(); return null; } })),
+    Promise.all(scents.map(async (p) => { try { const f = photoFace(await loadImage(pic(p.image, 1600, p.pv))); tick(); return f; } catch { tick(); return null; } })),
     Promise.all(other.map((p) => cut(p, 520))),
   ]);
   cloth.forEach((p, i) => clothCuts[i] && addGarment(p, clothCuts[i]));

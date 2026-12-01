@@ -1,3 +1,10 @@
+// A product photo at the size the screen needs. The shop keeps the photo exactly as sent; the server
+// makes small copies (320 thumbnails, 800 cards, 1600 product page). v is the item's photo version
+// (product.pv): with it the browser keeps the picture for a year and still gets a replaced one at once.
+window.VXPic = (u, w, v) => { const m = /^\/uploads\/([^/?#]+)$/.exec(u || ""); return m ? `/pic/${w}/${m[1]}${v ? `?v=${encodeURIComponent(v)}` : ""}` : u || ""; };
+// The photo as sent, for zooming in.
+window.VXFull = (u, v) => (v && /^\/uploads\/[^/?#]+$/.test(u || "") ? `${u}?v=${encodeURIComponent(v)}` : u || "");
+
 // Flat product illustrations used until a real photo is sent. Picked from the item's name
 // and category, tinted per item, so the rack never shows an empty grey box.
 window.productArt = (() => {
@@ -60,7 +67,7 @@ window.VXPhotos = (() => {
   const list = (p) => [p.image, ...(p.images || [])].filter(Boolean);
   const CAM = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>`;
   const badge = (p) => { const n = list(p).length; return n > 1 ? `<span class="pcount" role="img" aria-label="${n} photos">${CAM}${n}</span>` : ""; };
-  const alt = (p) => { const l = list(p); return l.length > 1 ? ` data-alt="${esc(l[1])}"` : ""; };
+  const alt = (p) => { const l = list(p); return l.length > 1 ? ` data-alt="${esc(window.VXPic(l[1], 800, p.pv))}"` : ""; };
   const mouse = matchMedia("(hover: hover) and (pointer: fine)");
   document.addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse" || !mouse.matches) return;

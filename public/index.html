@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vibe X · The Surplus Store, Srinagar</title>
-<meta name="description" content="Original world-brand surplus clothing, footwear and fragrances. Srinagar, Kashmir. Pan-India shipping.">
+<meta name="description" content="Original world-brand surplus clothing, footwear and fragrances. Visit the store in Khanyaar, Srinagar or order on WhatsApp. Pan-India shipping.">
 <meta name="theme-color" content="#f4f2ee">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="/shop.css">
@@ -71,24 +72,33 @@
     <div class="hero-copy">
       <p class="eyebrow"><span class="dot"></span>Live from Srinagar <i>34.08° N, 74.80° E</i></p>
       <h1>World brands.<br><span>One destination.</span></h1>
+      <p class="proof" id="proof" hidden></p>
       <p class="lede">Original surplus from the labels you know: jackets, fleece, footwear and fragrances at a fraction of retail. Every piece is posted the moment it's unpacked.</p>
       <div class="cta">
         <a class="btn btn-ink" href="#rack" data-jump="New">Shop new in <span aria-hidden="true">→</span></a>
         <a class="btn btn-line" href="#visit">Visit the store</a>
       </div>
     </div>
-    <aside class="hero-live" aria-label="From Srinagar, across India">
-      <div class="hl-head"><span class="dot"></span><b>Srinagar</b><time id="hl-clock"></time><span class="hl-ship">Shipping across India</span></div>
-      <div class="hl-map" id="hl-map" aria-hidden="true"></div>
+    <!-- Real pieces, one at a time: the brand's MRP against our price (renderDrop in shop.js) -->
+    <aside class="hero-live" aria-label="On the rack now">
+      <div class="drop" id="drop" hidden></div>
       <div class="hl-feed" id="hl-feed" hidden></div>
     </aside>
   </section>
 
   <section class="trust wrap" id="stats" aria-label="Why Vibe X"></section>
 
+  <!-- The real shop, in its own photos (shop.json -> storePhotos). Hidden until the owner supplies them. -->
+  <section class="look-in wrap" id="shop-look" aria-label="Our store in Srinagar" hidden></section>
+
+  <section class="rv wrap" id="reviews" aria-labelledby="rv-h" hidden>
+    <header class="sec-head"><span class="sec-no">01</span><h2 class="sec-h" id="rv-h">What customers say</h2></header>
+    <div id="rv-body"></div>
+  </section>
+
   <section class="feat wrap" id="feat" aria-labelledby="feat-h" hidden>
     <header class="sec-head feat-head">
-      <span class="sec-no">01</span>
+      <span class="sec-no">02</span>
       <h2 class="sec-h" id="feat-h">Featured</h2>
       <div class="feat-ctl">
         <span class="slide-count" id="feat-count"></span>
@@ -126,7 +136,7 @@
 
   <section class="rack wrap" id="rack">
     <header class="sec-head rack-head">
-      <span class="sec-no">02</span>
+      <span class="sec-no">03</span>
       <h2 class="sec-h rack-title"><span>Fresh off the truck</span>
         <span class="road" aria-hidden="true">
           <svg class="truck" viewBox="0 0 112 54" width="34" height="16">
@@ -158,7 +168,7 @@
   </section>
 
   <section class="find wrap" aria-labelledby="find-h">
-    <header class="sec-head"><span class="sec-no">03</span><h2 class="sec-h" id="find-h">Find your fit</h2></header>
+    <header class="sec-head"><span class="sec-no">04</span><h2 class="sec-h" id="find-h">Find your fit</h2></header>
     <div class="shop-by">
       <div class="panel" id="by-size"><h3 class="panel-h">By size</h3><div class="pills" id="sizes"></div></div>
       <div class="panel" id="by-price"><h3 class="panel-h">By price</h3><div class="pills" id="prices"></div></div>
@@ -167,12 +177,12 @@
   </section>
 
   <section class="looks wrap" id="looks-sec" aria-labelledby="looks-h" hidden>
-    <header class="sec-head"><span class="sec-no">04</span><h2 class="sec-h" id="looks-h">Just landed</h2></header>
+    <header class="sec-head"><span class="sec-no">05</span><h2 class="sec-h" id="looks-h">Just landed</h2></header>
     <div class="looks-grid" id="looks"></div>
   </section>
 
   <section class="how wrap" aria-labelledby="how-h">
-    <header class="sec-head"><span class="sec-no">05</span><h2 class="sec-h" id="how-h">How it works</h2></header>
+    <header class="sec-head"><span class="sec-no">06</span><h2 class="sec-h" id="how-h">How it works</h2></header>
     <ol>
       <li><span>01</span><b>Spot it here</b><p>Every piece is real stock in our Srinagar store, posted the moment it's unpacked.</p></li>
       <li><span>02</span><b>Order or enquire</b><p>Pay by UPI in a minute, or message us on WhatsApp about the exact piece.</p></li>
@@ -181,7 +191,7 @@
   </section>
 
   <section class="store wrap" id="visit" aria-labelledby="store-h">
-    <header class="sec-head"><span class="sec-no">06</span><h2 class="sec-h" id="store-h">The store</h2></header>
+    <header class="sec-head"><span class="sec-no">07</span><h2 class="sec-h" id="store-h">The store</h2></header>
     <div class="store-card">
       <div class="store-pic" id="store-pic"></div>
       <div class="store-info">
@@ -202,7 +212,7 @@
   </section>
 
   <section class="vid wrap" id="latest" aria-labelledby="vid-h" hidden>
-    <header class="sec-head"><span class="sec-no">07</span><h2 class="sec-h" id="vid-h">Latest from the YouTube</h2></header>
+    <header class="sec-head"><span class="sec-no">08</span><h2 class="sec-h" id="vid-h">Latest from the YouTube</h2></header>
     <div class="vid-row">
       <div class="vid-main">
         <div class="vid-frame" id="vid-frame">
@@ -269,9 +279,8 @@
 <script src="/wardrobe-teaser.js" defer></script>
 <script src="/salebar.js"></script>
 <script src="/motion.js"></script>
-<script src="/heromap.js"></script>
 <script src="/logo.js"></script>
 <script src="/newtab.js"></script>
-<script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script>
+<script src="/track.js"></script><script src="/lab.js"></script><script src="/guide.js"></script><script src="/rush.js"></script><script src="/race.js"></script>
 </body>
 </html>

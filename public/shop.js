@@ -52,11 +52,25 @@
   if (B.phone) { $("store-phone").textContent = B.phone; $("store-phone").href = `tel:${B.phone.replace(/\s/g, "")}`; }
   else $("store-phone").parentElement.hidden = true;
 
-  // Trust strip: only the numbers the owner confirmed (shop.json → claims.stats).
-  const stats = (S.claims && S.claims.stats) || [];
-  $("stats").innerHTML = stats.map((x, i) => `<div><span class="trust-no">${String(i + 1).padStart(2, "0")}</span>${/store|srinagar/i.test(`${x.big} ${x.small}`) ? `<a class="trust-link" href="#visit">` : ""}<p><b>${esc(x.big)}</b><span>${esc(x.small)}</span></p>${/store|srinagar/i.test(`${x.big} ${x.small}`) ? "</a>" : ""}</div>`).join("");
+  // Trust strip. Once the owner has agreed the policy pages (shop.json -> policy.confirmed), it is the
+  // shop's own promises, each one a link to where it is written down. Until then, the confirmed
+  // numbers (claims.stats). Nothing here that isn't on the Returns page or true of the store.
+  const P = S.policy || {};
+  const stats = P.confirmed ? [
+    { big: "100% original", small: "or your money back", href: "/returns" },
+    P.photoBeforeDispatch && { big: "See it first", small: "photo on WhatsApp before dispatch", href: "/returns" },
+    P.changeOfMindDays && { big: `${P.changeOfMindDays}-day returns`, small: "if you change your mind", href: "/returns" },
+    { big: "A real store", small: "Khanyaar, Srinagar", href: "#visit" },
+  ].filter(Boolean) : ((S.claims && S.claims.stats) || []).map((x) => ({ ...x, href: /store|srinagar/i.test(`${x.big} ${x.small}`) ? "#visit" : "" }));
+  $("stats").innerHTML = stats.map((x, i) => `<div><span class="trust-no">${String(i + 1).padStart(2, "0")}</span>${x.href ? `<a class="trust-link" href="${x.href}">` : ""}<p><b>${esc(x.big)}</b><span>${esc(x.small)}</span></p>${x.href ? "</a>" : ""}</div>`).join("");
   $("stats").hidden = !stats.length;
   $("stats").style.setProperty("--n", Math.max(1, stats.length));
+  // Under the headline: the one big number the owner confirmed (claims.orders), in a sentence.
+  const O = S.claims && S.claims.orders;
+  if (O && $("proof")) {
+    $("proof").innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 3v5.6c0 4.600-3.100 8.300-7.500 10.400-4.400-2.100-7.500-5.800-7.500-10.400V5.500z"/><path d="M8.300 12.200l2.600 2.600 4.800-5.200"/></svg><span><b>${esc(O.label)} ${esc(O.small)}</b> from our store in Srinagar to all of India</span>`;
+    $("proof").hidden = false;
+  }
 
   // ---- latest YouTube video: a plain picture until someone presses play, so YouTube's player
   // (about 1 MB of scripts) costs nothing on a normal visit. The server picks the video. ----
@@ -128,96 +142,18 @@
   }
   renderVideo();
 
-  // ---- the hello popup, once per visit: by their own clock, with their first name if they gave
-  // it. The name stays in this browser (checkout saves it too: order.js). ----
-  const NAME_KEY = "vx-name";
-  const kept = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-  const keep = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ } };
-  // The last visit, read once per visit, so a reload doesn't wipe "3 new since your last visit".
-  const lastVisit = (() => {
-    try {
-      let since = sessionStorage.getItem("vx-since");
-      if (since === null) { since = kept("vx-last") || kept("vx-been") || ""; sessionStorage.setItem("vx-since", since); keep("vx-last", String(Date.now())); }
-      return since;
-    } catch { return ""; }
+  // ---- the real shop: its own photos, near the top, for a stranger wondering if it exists ----
+  (() => {
+    const pics = (S.storePhotos || []).filter((x) => x && x.src).slice(0, 4);
+    if (!pics.length) return;
+    const where = S.business?.address ? S.business.address.split(",").slice(-4, -1).join(",").trim() : S.city;
+    $("shop-look").innerHTML = `<div class="look-row">${pics.map((x) => `<img src="${esc(x.src)}" alt="${esc(x.alt || "Inside the Vibe X store")}" loading="lazy" decoding="async">`).join("")}</div>
+      <p class="look-cap"><b>A real store you can walk into.</b> ${esc(where || "")}${S.maps ? ` · <a href="${esc(S.maps)}" target="_blank" rel="noopener">Directions</a>` : ""}</p>`;
+    $("shop-look").hidden = false;
   })();
 
-  const HELLO_MS = 7000;
-  function greetNow() {
-    const h = new Date().getHours();
-    const part = h >= 5 && h < 12 ? "morning" : h >= 12 && h < 17 ? "afternoon" : "evening";
-    const card = document.createElement("div");
-    card.className = "vx-hi"; card.setAttribute("role", "status");
-
-    let timer = null, hovering = false;
-    const close = () => { clearTimeout(timer); removeEventListener("keydown", onKey); removeEventListener("scroll", place); card.classList.remove("on"); setTimeout(() => card.remove(), 400); };
-    const busy = () => hovering || card.querySelector("form");
-    const wait = (ms = HELLO_MS) => { clearTimeout(timer); timer = setTimeout(() => (busy() ? wait(1500) : close()), ms); }; // never closes on someone reading or typing
-    const onKey = (e) => { if (e.key === "Escape") close(); };
-    addEventListener("keydown", onKey);
-    card.onpointerenter = (e) => { if (e.pointerType === "mouse") hovering = true; };
-    card.onpointerleave = () => { hovering = false; };
-
-    const draw = (title, wave, text, short = false) => {
-      card.classList.toggle("short", short); // phones: nothing worth a second line
-      card.innerHTML = `<b></b><p></p><div class="vx-hi-acts"></div><button class="vx-hi-x" type="button" aria-label="Close">×</button>`;
-      card.querySelector("b").textContent = title;
-      if (wave) card.querySelector("b").insertAdjacentHTML("beforeend", ' <span class="vx-hi-wave" aria-hidden="true">👋</span>');
-      card.querySelector("p").textContent = text;
-      card.querySelector(".vx-hi-x").onclick = close;
-      return card.querySelector(".vx-hi-acts");
-    };
-    const action = (acts, label, fn, quiet) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = label; if (quiet) b.className = "quiet"; b.onclick = fn;
-      acts.append(b);
-    };
-
-    function hello() {
-      const name = window.VXOrder.firstName(kept(NAME_KEY));
-      const since = Number(lastVisit) || 0; // "1" from an older visit: been here, date unknown
-      const fresh = since > 1 ? products.filter((p) => p.status === "available" && new Date(p.createdAt) > since).length : 0;
-      const title = name ? (h >= 23 || h < 5 ? `Still up, ${name}?` : `Good ${part}, ${name}`) : `Good ${part}`;
-      const text = fresh ? `${fresh} new ${fresh === 1 ? "piece" : "pieces"} since your last visit.`
-        : name ? "Good to see you again." : lastVisit ? "Welcome back to Vibe X." : "Welcome to Vibe X, all the way from Srinagar.";
-      const acts = draw(title, Boolean(name), text, !fresh);
-      if (fresh) {
-        acts.insertAdjacentHTML("beforeend", `<a href="#rack" data-jump="All">See what's new →</a>`);
-        acts.lastElementChild.addEventListener("click", close);
-      }
-      if (name) action(acts, "Not you?", () => { keep(NAME_KEY, null); hello(); wait(); }, true);
-      else action(acts, "What should we call you?", ask, Boolean(fresh));
-    }
-
-    function ask() {
-      draw("What should we call you?", false, "Just a first name. It stays on this device.");
-      const form = document.createElement("form");
-      form.noValidate = true;
-      form.innerHTML = `<input aria-label="Your first name" placeholder="First name" autocomplete="given-name" autocapitalize="words" enterkeyhint="done" maxlength="30"><button type="submit">Save</button>`;
-      card.querySelector(".vx-hi-acts").before(form);
-      const input = form.firstElementChild;
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const name = window.VXOrder.firstName(input.value);
-        if (!name) { input.setAttribute("aria-invalid", "true"); input.focus(); return; }
-        keep(NAME_KEY, name);
-        draw(`Nice to meet you, ${name}`, true, "We'll say hello properly next time.");
-        clearTimeout(timer); timer = setTimeout(close, 3000); // said its piece: goes even with the mouse resting on it
-      };
-      input.focus();
-    }
-
-    hello();
-    const head = document.querySelector(".top");
-    const place = () => { if (head) card.style.setProperty("--hi-top", `${Math.max(0, head.getBoundingClientRect().bottom) + 8}px`); }; // phones: stays under the header as the ticker scrolls by
-    place();
-    addEventListener("scroll", place, { passive: true });
-    document.body.append(card);
-    requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add("on")));
-    wait();
-  }
-  // Called once the opening map has lifted. Stock may still be on its way, and the count needs it.
-  window.VXGreet = (tries = 12) => { if (products.length || tries <= 0) greetNow(); else setTimeout(() => window.VXGreet(tries - 1), 250); };
+  // ---- what customers wrote to the shop ----
+  (() => { const html = window.VXOrder.reviews(); if (html) { $("rv-body").innerHTML = html; $("reviews").hidden = false; } })();
 
   // ---- red announcement bar: one message at a time ----
   function renderTicker() {
@@ -261,7 +197,7 @@
   }
   function pic(p, eager) {
     return p.image
-      ? `<img src="${esc(p.image)}" alt="${esc(p.name)}" loading="${eager ? "eager" : "lazy"}" decoding="async">`
+      ? `<img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" loading="${eager ? "eager" : "lazy"}" decoding="async">`
       : window.productArt(p, hash(p.id));
   }
   const manyPrices = (p) => new Set((p.options || []).map((o) => o.price)).size > 1;
@@ -277,13 +213,13 @@
           ${badges(p)}${window.VXPhotos.badge(p)}
           ${p.status === "sold" ? `<div class="sold-stamp"><span>Sold out</span></div>` : ""}
           ${p.status === "hold" ? `<div class="sold-stamp hold-stamp"><span>On hold</span></div>` : ""}
+          ${window.VXOrder.quick(p)}
         </div>
         <div class="info">
           <span class="brand">${esc(p.brand || p.subcategory || p.category)}</span>
           <h3 class="name"><a href="${pdp(p)}">${esc(p.name)}</a></h3>
           <div class="price"><b>${p.price ? `${manyPrices(p) ? "From " : ""}${rupees(p.price)}` : "Price on request"}</b>${off && !manyPrices(p) ? `<s>${rupees(p.mrp)}</s><em>(${off}% off)</em>` : ""}</div>
           ${meta ? `<span class="meta">${meta}</span>` : ""}
-          ${window.VXOrder.button(p)}
         </div>
       </article>`;
   }
@@ -298,7 +234,7 @@
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 3);
     box.hidden = !list.length;
     box.innerHTML = list.length ? `<span>Just posted</span>` + list.map((p) => `
-      <a class="hl-post" href="${pdp(p)}"><img src="${esc(p.image)}" alt="" loading="lazy" decoding="async">
+      <a class="hl-post" href="${pdp(p)}"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="" loading="lazy" decoding="async">
         <span><b>${esc(p.name)}</b><em>${esc(agoAt(p.createdAt))}</em></span>
         <i>${p.price ? `${manyPrices(p) ? "From " : ""}${rupees(p.price)}` : ""}</i></a>`).join("") : "";
   }
@@ -317,6 +253,114 @@
     for (const c of CATS) document.querySelectorAll(`a[data-jump="${c}"]`).forEach((a) => { a.style.display = products.some((p) => p.category === c) ? "" : "none"; });
   }
 
+  // ---- The drop: the hero's rotating piece. The brand's MRP shown big, slashed, and our price
+  // landing in its place. Only pieces whose MRP the owner entered; the freshest fill any gap.
+  // Stories-style bars on top: it moves on by itself, a tap on a bar or a swipe moves it by hand. ----
+  const DROP = 5;
+  function dropPicks() {
+    const ok = products.filter((p) => p.image && p.status === "available" && p.price);
+    const picks = [], perBrand = {};
+    const take = (p) => {
+      const b = (p.brand || p.name.split(" ")[0]).toLowerCase();
+      if (picks.length >= DROP || picks.some((x) => x.name === p.name) || (perBrand[b] || 0) >= 2) return;
+      perBrand[b] = (perBrand[b] || 0) + 1;
+      picks.push(p);
+    };
+    ok.filter(hasOffer).sort((a, b) => (b.mrp - b.price) - (a.mrp - a.price)).forEach(take);
+    if (picks.length < 3) ok.filter((p) => !hasOffer(p)).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).forEach(take);
+    // No two of a label in a row, where that can be helped.
+    const brandOf = (p) => (p.brand || p.name.split(" ")[0]).toLowerCase(), out = [];
+    while (picks.length) {
+      const left = (p) => picks.filter((x) => brandOf(x) === brandOf(p)).length; // the label with most still to show goes next
+      const free = picks.filter((p) => !out.length || brandOf(p) !== brandOf(out[out.length - 1]));
+      const next = free.sort((a, b) => left(b) - left(a))[0] || picks[0];
+      out.push(picks.splice(picks.indexOf(next), 1)[0]);
+    }
+    return out;
+  }
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let dropKey = "", dropAt = 0, dropSeen = null, dropRoll = 0;
+  function renderDrop() {
+    const box = $("drop");
+    if (!box) return;
+    const list = dropPicks();
+    box.hidden = !list.length;
+    const key = list.map((p) => `${p.id}:${p.price}:${p.mrp}:${p.quantity}:${p.image}`).join();
+    if (key === dropKey) return;
+    dropKey = key;
+    if (!list.length) { box.innerHTML = ""; return; }
+    dropAt = Math.min(dropAt, list.length - 1);
+    const many = list.length > 1;
+    const low = (p) => (p.quantity >= 2 && p.quantity <= 3 ? `Only ${p.quantity} left` : p.quantity === 1 && soldAt(p) ? "Last one" : "");
+    box.innerHTML = `
+      <div class="drop-top"><span class="drop-label"><span class="dot"></span>${list.some(hasOffer) ? "MRP vs our price" : "Just unpacked"}</span>
+        ${many ? `<div class="drop-bars">${list.map((p, i) => `<button type="button" data-drop="${i}" aria-label="Piece ${i + 1} of ${list.length}"><i></i></button>`).join("")}</div>` : ""}</div>
+      <div class="drop-stage">${list.map((p, i) => `
+        <a class="drop-card" href="${pdp(p)}" data-i="${i}">
+          <span class="drop-pic"><img ${i === dropAt ? "src" : "data-src"}="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" decoding="async"${i === dropAt ? ` fetchpriority="high"` : ""}>${hasOffer(p) ? `<span class="drop-off">${offPct(p)}% off</span>` : ""}</span>
+          <span class="drop-info">
+            <span class="drop-brand">${esc(p.brand && p.brand !== p.name ? p.brand : p.category)}${low(p) ? `<i>${low(p)}</i>` : ""}</span>
+            <b class="drop-name">${esc(p.name)}</b>
+            ${hasOffer(p) ? `<span class="drop-mrp drop-was"><em>MRP</em><s>${rupees(p.mrp)}</s></span>` : `<span class="drop-mrp">Posted ${esc(agoAt(p.createdAt))}</span>`}
+            <span class="drop-price${hasOffer(p) ? " drop-cut" : ""}">${hasOffer(p) ? `<span class="drop-big" aria-hidden="true"><i class="a">${rupees(p.mrp)}</i><i class="b">${rupees(p.mrp)}</i><u><b></b></u></span>` : ""}<span class="drop-now" data-from="${hasOffer(p) ? p.mrp : p.price}" data-to="${p.price}">${rupees(p.price)}</span></span>
+            ${hasOffer(p) ? `<span class="drop-save">You save ${rupees(p.mrp - p.price)}</span>` : p.sizes ? `<span class="drop-size">${esc(p.sizes)}</span>` : ""}
+            <span class="drop-go">See this piece <span aria-hidden="true">→</span></span>
+          </span>
+        </a>`).join("")}</div>`;
+    const cards = [...box.querySelectorAll(".drop-card")], bars = [...box.querySelectorAll(".drop-bars button")];
+    const load = (i) => { const img = cards[i]?.querySelector("img[data-src]"); if (img) { img.src = img.dataset.src; img.removeAttribute("data-src"); } };
+    // The MRP stands big as the price, a red blade cuts it in two, the halves fall away and ours lands in
+    // its place (shop.css, replayed each time a card comes on). Our price then counts down from the MRP.
+    const roll = (card) => {
+      const el = card.querySelector(".drop-now"), from = Number(el.dataset.from), to = Number(el.dataset.to);
+      cancelAnimationFrame(dropRoll);
+      if (calm || from === to) { el.textContent = rupees(to); return; }
+      const t0 = performance.now(), wait = 1420, ms = 750;
+      el.textContent = rupees(from);
+      const step = (now) => {
+        const k = Math.min(1, Math.max(0, (now - t0 - wait) / ms)), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = rupees(k < 1 ? Math.round((from - (from - to) * e) / 10) * 10 : to);
+        if (k < 1) dropRoll = requestAnimationFrame(step);
+      };
+      dropRoll = requestAnimationFrame(step);
+    };
+    const show = (i) => {
+      dropAt = (i + list.length) % list.length;
+      load(dropAt);
+      cards.forEach((c, n) => {
+        const on = n === dropAt;
+        c.classList.remove("on"); if (on) { void c.offsetWidth; c.classList.add("on"); }
+        c.tabIndex = on ? 0 : -1; c.setAttribute("aria-hidden", on ? "false" : "true");
+      });
+      bars.forEach((b, n) => { b.classList.remove("on"); b.classList.toggle("done", n < dropAt); if (n === dropAt) { void b.offsetWidth; b.classList.add("on"); } });
+      roll(cards[dropAt]);
+      load((dropAt + 1) % list.length); // the next photo is ready before its turn
+    };
+    box.onclick = (e) => {
+      const b = e.target.closest("[data-drop]");
+      if (b) show(Number(b.dataset.drop));
+      else if (box.dataset.swiped) { e.preventDefault(); delete box.dataset.swiped; }
+    };
+    box.onanimationend = (e) => { if (e.animationName === "dropbar") show(dropAt + 1); };
+    // A sideways swipe changes the piece; up and down still scrolls the page.
+    let sx = 0, sy = 0;
+    box.ontouchstart = (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; delete box.dataset.swiped; box.classList.add("held"); };
+    box.ontouchend = (e) => {
+      box.classList.remove("held");
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (many && Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.4) { box.dataset.swiped = "1"; show(dropAt + (dx < 0 ? 1 : -1)); setTimeout(() => delete box.dataset.swiped, 400); }
+    };
+    box.ontouchcancel = () => box.classList.remove("held");
+    // Stands still while off screen, so nothing runs for a customer who is down in the rack.
+    if (!dropSeen) {
+      dropSeen = new IntersectionObserver(([e]) => box.classList.toggle("away", !e.isIntersecting), { threshold: .35 });
+      dropSeen.observe(box);
+    }
+    show(dropAt);
+    const root = document.documentElement;
+    if (root.classList.contains("vx-pre")) new MutationObserver((_, o) => { if (!root.classList.contains("vx-pre")) { o.disconnect(); show(dropAt); } }).observe(root, { attributeFilter: ["class"] });
+  }
+
   // ---- Featured, above the rack: pieces ticked in the portal, then the priciest in stock.
   // Skips repeats of a name (several Tender Ambers). ----
   const FEATURED = 6;
@@ -328,9 +372,10 @@
     const chosen = ok.filter((p) => p.featured);
     const rest = ok.filter((p) => !p.featured).sort((a, b) => (b.price || 0) - (a.price || 0));
     const picks = [...chosen];
-    for (const p of rest) {
+    const up = dropPicks(); // already in the hero just above: Featured shows different pieces
+    for (const skip of [true, false]) for (const p of rest) {
       if (picks.length >= FEATURED) break;
-      if (picks.includes(p) || picks.some((x) => x.name === p.name)) continue;
+      if (picks.includes(p) || picks.some((x) => x.name === p.name) || (skip && up.some((x) => x.id === p.id || x.name === p.name))) continue;
       picks.push(p);
     }
     const list = picks.slice(0, FEATURED);
@@ -342,7 +387,7 @@
     const many = list.length > 1;
     track.innerHTML = list.map((p, i) => `
       <a class="feat-slide" href="${pdp(p)}" aria-label="${esc(p.name)}, ${i + 1} of ${list.length}"${window.VXPhotos.alt(p)}>
-        <span class="feat-pic"><img src="${esc(p.image)}" alt="" loading="lazy" decoding="async">${hasOffer(p) ? `<span class="feat-off">${offBadge(p)}</span>` : ""}${window.VXPhotos.badge(p)}</span>
+        <span class="feat-pic"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="" loading="lazy" decoding="async">${hasOffer(p) ? `<span class="feat-off">${offBadge(p)}</span>` : ""}${window.VXPhotos.badge(p)}</span>
         <span class="feat-cap"><span>${esc(p.brand && p.brand !== p.name ? p.brand : p.category)}</span><b>${esc(p.name)}</b><em>${p.price ? `${manyPrices(p) ? "From " : ""}${rupees(p.price)}` : "Price on request"}${wasPrice(p)}</em></span>
       </a>`).join("");
     $("feat-prev").hidden = $("feat-next").hidden = !many;
@@ -390,11 +435,11 @@
     const list = products.filter((p) => p.image && p.status === "available").sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 7);
     $("looks-sec").hidden = list.length < 4;
     if (list.length < 4) return;
-    const tile = (p, big) => `<a class="look${big ? " big" : ""}" href="${pdp(p)}"${window.VXPhotos.alt(p)}><img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" decoding="async">${window.VXPhotos.badge(p)}
+    const tile = (p, big) => `<a class="look${big ? " big" : ""}" href="${pdp(p)}"${window.VXPhotos.alt(p)}><img src="${esc(window.VXPic(p.image, 800, p.pv))}"${big ? ` srcset="${esc(window.VXPic(p.image, 800, p.pv))} 800w, ${esc(window.VXPic(p.image, 1600, p.pv))} 1600w" sizes="(max-width: 820px) 92vw, 40vw"` : ""} alt="${esc(p.name)}" loading="lazy" decoding="async">${window.VXPhotos.badge(p)}
       <span><b>${esc(p.name)}</b>${p.price ? rupees(p.price) : ""}</span></a>`;
     $("looks").innerHTML = tile(list[0], true) + `<div class="looks-small">${list.slice(1).map((p) => tile(p)).join("")}</div>`;
     // store photo: four pieces from the rack
-    $("store-pic").innerHTML = list.slice(0, 4).map((p) => `<a href="${pdp(p)}"><img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy"></a>`).join("") + `<a class="store-loc" href="${esc(S.maps || "#visit")}" target="_blank" rel="noopener">Get directions ↗ · Khanyaar, Srinagar</a>`;
+    $("store-pic").innerHTML = list.slice(0, 4).map((p) => `<a href="${pdp(p)}"><img src="${esc(window.VXPic(p.image, 800, p.pv))}" alt="${esc(p.name)}" loading="lazy"></a>`).join("") + `<a class="store-loc" href="${esc(S.maps || "#visit")}" target="_blank" rel="noopener">Get directions ↗ · Khanyaar, Srinagar</a>`;
   }
 
   // ---- the rack ----
@@ -512,6 +557,7 @@
       renderGrid(fresh);
       renderCatTabs();
       renderHeroFeed();
+      renderDrop();
       renderLooks();
       renderFeatured();
       if (first) { renderTicker(); document.documentElement.classList.add("vx-ready"); }

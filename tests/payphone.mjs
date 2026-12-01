@@ -24,14 +24,14 @@ async function run(sms) {
       const tag = `${dev.name}${sms ? " +sms" : ""}`;
       const b = await browser(dev, 9790 + (sms ? 2 : 0) + (dev.mobile ? 0 : 1));
       try {
-        await b.nav(`${base}/p/${encodeURIComponent(product.id)}`);
+        await b.nav(`${base}/p/${encodeURIComponent(product.id)}?form=a`); // the usual form (numberonly.mjs covers the other)
         await b.tap(".pdp-info .order-now");
         await b.until(`document.querySelector(".co-form") || document.querySelector("[data-checkout]")`);
         if (await b.js(`!!document.querySelector("[data-checkout]") && !document.querySelector(".co-form")`)) await b.tap("[data-checkout]");
         ok(await b.until(`!!document.querySelector(".co-form")`), `${tag}: details step opens`);
         await b.fill("input[name=phone]", "9876500021");
         await b.fill("input[name=name]", "Aamir");
-        await b.tap("input[name=delivery][value=pickup]");
+        if (await b.js(`document.querySelector(".co-form input[name=delivery]").value !== "pickup"`)) await b.tap("[data-co-how]");
         await b.tap(".co-form .co-cta");
         ok(await b.until(`!!document.querySelector(".co-pay")`), `${tag}: pay step opens`);
         await sleep(300);

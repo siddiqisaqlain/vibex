@@ -10,7 +10,7 @@
     awaiting_payment: ["Waiting for payment check", ""], paid: ["Payment being checked", ""], confirmed: ["Confirmed", "ok"],
     cancelled: ["Cancelled", "bad"], lapsed: ["Payment not confirmed", "bad"],
   };
-  const thumb = (img, id, name) => img ? `<img src="${esc(img)}" alt="">` : window.productArt?.({ id, name }, hash(id)) || "";
+  const thumb = (img, id, name) => img ? `<img src="${esc(window.VXPic(img, 320))}" alt="">` : window.productArt?.({ id, name }, hash(id)) || "";
 
   async function load() {
     const [me] = await Promise.all([B.ready, fetch("/api/products").then((r) => r.json()).then((p) => { products = p; window.VXProducts = p; }).catch(() => {})]);
