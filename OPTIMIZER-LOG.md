@@ -220,3 +220,8 @@ Nightly SEO / GEO / AEO notes. Newest last. Hard rules: no checkout/payment/lega
 - **Changed:** nothing in the site. Log only.
 - **Why:** backlog still complete; open items need the owner (confirm `claims.surplus`; business.email / opening hours; real store photos).
 - **Note:** live site unreachable from the sandbox again (proxy 403), so nothing could be compared against live state.
+
+## 2026-12-25 (night 38)
+- **Changed:** nothing in the site. Log only.
+- **Why:** backlog still complete; open items need the owner (confirm `claims.surplus`; business.email / opening hours; real store photos).
+- **Note:** live site unreachable from the sandbox again (proxy 403, host not allowed), so nothing could be compared against live state.
